@@ -62,7 +62,14 @@ pub const MAX_BUZZER_ID: BuzzerId = BuzzerId::MAX;
 /// with fewer jokers takes back jokers played on questions not ended
 /// (`Command::TakeQuiz`). A pause in the grace after time up leaves the
 /// clock to close the question (`PRESS_GRACE_MS`).
-pub const RULES_VERSION: u32 = 9;
+/// 10: Next ends a question in the grace after time up as End question and
+/// time up do: with its clock left to run out and nobody left to answer,
+/// as everyone having answered, for the step the quiz's settings then take
+/// (`Game::end_running`). A joker can be played on an interim final ranking
+/// shown in full for the question after it (`Game::joker_slide`). A player
+/// added with a name another player has takes it from them, as renaming
+/// does (`Command::AddPlayer`).
+pub const RULES_VERSION: u32 = 10;
 
 /// The oldest `RULES_VERSION` whose shows replay today as they were played:
 /// every later change applies only to shows begun under it
@@ -260,8 +267,10 @@ pub enum Command {
     Press { buzzer: BuzzerId, button: Button },
     /// Advance the show one step (Space).
     Next,
-    /// Jump to a slide; a question there starts from the beginning. Refused
-    /// while a question is in play (`Controls::go_to`).
+    /// Jump to a slide; a question there starts from the beginning, or,
+    /// from rules version 6, comes back with its answer shown when it
+    /// ended earlier in the show (`Game::closed_questions`). Refused while
+    /// a question is in play (`Controls::go_to`).
     #[serde(rename_all = "camelCase")]
     GoTo { slide: usize },
     /// Skip the remaining slides and show the final scores; refused as `GoTo` is.
@@ -303,6 +312,8 @@ pub enum Command {
     SetReading { part: ReadPart, on: bool },
     JudgeRight,
     JudgeWrong,
+    /// Registers a buzzer's player; from rules version 10, as with
+    /// `RenamePlayer`, a player who had that name loses it.
     #[serde(rename_all = "camelCase")]
     AddPlayer { buzzer: BuzzerId, name: String },
     /// Names a buzzer's player; as with `PairTeam`, a player who had that
@@ -1250,24 +1261,28 @@ impl Game {
     /// as they are shown (`starts_as_shown`), also between questions: on
     /// the slide before a question that has not ended (the lobby, a
     /// billboard announcing it, an explanation, the end of a round, or the
-    /// answer of the question before), the question Next shows next.
+    /// answer of the question before), the question Next shows next. From
+    /// rules version 10 also on an interim final ranking once it is shown
+    /// in full (its last step, where Next leaves it), not during the drum
+    /// roll and the places, while the quizmaster steps through them.
     pub fn joker_slide(&self) -> Option<usize> {
-        match self.phase {
-            Phase::Question(QuestionStep::Ready | QuestionStep::Running { .. }) => Some(self.slide),
+        let between_questions = match self.phase {
+            Phase::Question(QuestionStep::Ready | QuestionStep::Running { .. }) => return Some(self.slide),
             Phase::Welcome
             | Phase::Lobby
             | Phase::Billboard
             | Phase::Explanation
             | Phase::EndOfRound
-            | Phase::Question(QuestionStep::Revealed { .. })
-                if self.rules_version >= 7 =>
-            {
-                let next = self.following()?;
-                let question = matches!(self.quiz.slides.get(next).map(|s| &s.content), Some(SlideContent::Question(_)));
-                (question && !self.closed_questions.contains(&next)).then_some(next)
-            }
-            _ => None,
+            | Phase::Question(QuestionStep::Revealed { .. }) => self.rules_version >= 7,
+            Phase::Final { step } => self.rules_version >= 10 && step >= FINAL_LAST_STEP,
+            _ => false,
+        };
+        if !between_questions {
+            return None;
         }
+        let next = self.following()?;
+        let question = matches!(self.quiz.slides.get(next).map(|s| &s.content), Some(SlideContent::Question(_)));
+        (question && !self.closed_questions.contains(&next)).then_some(next)
     }
 
     /// Whether the player's joker can be played (`on`) or taken back now
@@ -1302,6 +1317,18 @@ impl Game {
     pub fn jokers_left(&self, buzzer: BuzzerId) -> u8 {
         let played = self.jokers.iter().filter(|&&(_, player)| player == buzzer).count();
         self.quiz.settings.jokers.saturating_sub(u8::try_from(played).unwrap_or(u8::MAX))
+    }
+
+    /// The jokers played in the show, as (slide, buzzer): on questions that
+    /// ended, and on the current or next one (`joker_slide`).
+    pub fn played_jokers(&self) -> impl Iterator<Item = (usize, BuzzerId)> + '_ {
+        self.jokers.iter().copied()
+    }
+
+    /// Whether the question on slide `slide` ended in this show
+    /// (`closed_questions`).
+    pub fn question_ended(&self, slide: usize) -> bool {
+        self.closed_questions.contains(&slide)
     }
 
     /// True when the screen shows the current slide's video: a slide with a
@@ -1581,11 +1608,7 @@ impl Game {
                 _ => Err(GameError::NotNow),
             },
             Command::CloseQuestion => match &self.phase {
-                Phase::Question(QuestionStep::Running { clock }) => {
-                    // A clock left to run out with nobody left to answer (`closes_as_answered`).
-                    let answered = clock.expired(now) && self.quiz.settings.run_clock_out && self.nobody_left_to_answer();
-                    Ok(if answered { self.close_answered(now) } else { self.close_question(now) })
-                }
+                Phase::Question(QuestionStep::Running { .. }) => Ok(self.end_running(now)),
                 _ => Err(GameError::NotNow),
             },
             Command::RestartQuestion => {
@@ -1628,6 +1651,10 @@ impl Game {
                 if self.players.contains_key(buzzer) {
                     return Err(GameError::DuplicateBuzzer(*buzzer));
                 }
+                // Before rules version 10 a player added by hand kept a name another player had.
+                if self.rules_version >= 10 {
+                    self.take_name_from_others(*buzzer, &clean_name(name));
+                }
                 Ok(vec![self.join(*buzzer, name.clone())])
             }
             Command::SetTeams { names } => {
@@ -1637,11 +1664,7 @@ impl Game {
             Command::RenamePlayer { buzzer, name } | Command::PairTeam { buzzer, name } => {
                 let name = clean_name(name);
                 self.player_mut(*buzzer)?;
-                for player in self.players.values_mut() {
-                    if player.buzzer != *buzzer && same_name(&player.name, &name) {
-                        player.name.clear();
-                    }
-                }
+                self.take_name_from_others(*buzzer, &name);
                 self.player_mut(*buzzer)?.name = name;
                 Ok(vec![])
             }
@@ -1776,6 +1799,16 @@ impl Game {
         Ok(effects)
     }
 
+    /// Clears `name` from every player but `buzzer`'s, so a name is never
+    /// on two buzzers (`same_name`).
+    fn take_name_from_others(&mut self, buzzer: BuzzerId, name: &str) {
+        for player in self.players.values_mut() {
+            if player.buzzer != buzzer && same_name(&player.name, name) {
+                player.name.clear();
+            }
+        }
+    }
+
     /// Registers a new player, switched on, and lights their buzzer. In a
     /// fastest-finger question under way they play from the next question,
     /// as a player switched on then does (`joins_next`).
@@ -1896,6 +1929,18 @@ impl Game {
         self.step_held = paused || self.holds_new_step();
         self.auto_step_from = (!self.step_held).then_some(now);
         self.close_question(now)
+    }
+
+    /// Ends the running question at `now`, by time up or by the
+    /// quizmaster's hand (`CloseQuestion`, and from rules version 10 Next):
+    /// once its time is up, a clock left to run out with nobody left to
+    /// answer closes it as everyone having answered (`close_answered`),
+    /// so one ended in the grace after time up (`PRESS_GRACE_MS`) takes the
+    /// step time up would; else as the quizmaster's, which waits for Next.
+    fn end_running(&mut self, now: u64) -> Vec<Effect> {
+        let expired = self.clock().is_some_and(|clock| clock.expired(now));
+        let answered = expired && self.quiz.settings.run_clock_out && self.nobody_left_to_answer();
+        if answered { self.close_answered(now) } else { self.close_question(now) }
     }
 
     /// Whether a step the show would now begin to take by itself waits for
@@ -2090,7 +2135,9 @@ impl Game {
                 Ok(if held { vec![self.lights_now()] } else { vec![] })
             }
             NextStep::StartQuestion => Ok(self.start_clock(now)),
-            NextStep::EndQuestion => Ok(self.close_question(now)),
+            // Before rules version 10 Next ended it as the quizmaster's, also in the grace after time up.
+            NextStep::EndQuestion if self.rules_version < 10 => Ok(self.close_question(now)),
+            NextStep::EndQuestion => Ok(self.end_running(now)),
             NextStep::ShowAnswer => {
                 self.reveal(None, now);
                 // Dark after a fastest-finger question nobody won, also

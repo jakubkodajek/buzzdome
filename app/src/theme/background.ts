@@ -1,6 +1,7 @@
 // What is behind a screen (spec BG-6): the one place that decides it, so every
 // stage (projector, editor canvas, thumbnails) draws the same thing.
 
+import { isVideo } from "../media";
 import type { Background, Gradient, ScreenKey, Slide, Theme, ThemeFile } from "../types";
 
 /** One level that can give a screen its background. */
@@ -29,4 +30,15 @@ export function resolveBackground(slide: Slide | null, theme: Theme | null, scre
   if (theme) layers.push({ level: "theme", file: theme.backgrounds[screen] });
   if (builtIn && builtIn.id !== theme?.id) layers.push({ level: "theme", file: builtIn.backgrounds[screen] });
   return layers;
+}
+
+/**
+ * The slide's own background when it is a video played with its sound on
+ * (its Silent option off), which the projector plays at the Volume and
+ * Music levels as a slide video with sound; null for any other. A theme's
+ * background video is always silent.
+ */
+export function heardBackground(slide: Slide | null | undefined): Background | null {
+  const background = slide?.background ?? null;
+  return background !== null && !background.muted && isVideo(background.file) ? background : null;
 }

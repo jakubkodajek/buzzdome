@@ -15,7 +15,7 @@ import type { GameView, Quiz, Slide } from "../types";
 import { answerIndex, elementAtPoint, isElementId, type ElementId } from "./elements";
 import { selectionHeader } from "./PropertiesPanel";
 import { bandLimit, clampFrame, editorBand, heldAboveBand, placedObjects, takesLayout } from "../host/layout";
-import { freeLayout, frameOfTarget, placeTarget, targetOf, wholeOnStage, type DrawnParts, type LayoutTarget } from "./layout-edits";
+import { boxElementOf, freeLayout, frameOfTarget, placeTarget, sameLayout, targetOf, wholeOnStage, type DrawnParts, type LayoutTarget } from "./layout-edits";
 import { measureParts, stageOf } from "./measure";
 import { HANDLES, keptOnStage, moveFrame, NO_GUIDES, resizeFrame, type Guides, type Handle } from "./snapping";
 import type { Frame } from "../types";
@@ -48,6 +48,8 @@ const SNAP_PX = 8;
 
 /** An object being moved or resized with the pointer. */
 interface Drag {
+  /** The slide as the press found it: the drag is let go once it or its layout changes (`sameLayout`). */
+  pressed: Slide;
   target: LayoutTarget;
   /** A side or corner being dragged; none while the object moves. */
   handle: Handle | null;
@@ -69,10 +71,13 @@ interface Drag {
  */
 export function DesignArea({ quiz, index, slide, context, element, playingBackground, onSelect, onEdit, onMenu, onPlace }: DesignAreaProps) {
   const area = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [held, setDrag] = useState<Drag | null>(null);
+  // A key or an AI reply changed the slide or its layout under the drag (another slide shown, the object deleted,
+  // undone): the drag is over, as with Escape, so its release moves nothing.
+  const drag = held && sameLayout(held.pressed, slide) ? held : null;
   // The click that ends a drag selects nothing more.
   const dragged = useRef(false);
-  // A drag Escape cancelled, whose release is still to come.
+  // A drag Escape or a change of the slide cancelled, whose release is still to come.
   const cancelled = useRef(false);
   // Where the parts of a slide laid out by its type are drawn, for the frame of the one selected.
   const [drawn, setDrawn] = useState<DrawnParts>({});
@@ -100,7 +105,12 @@ export function DesignArea({ quiz, index, slide, context, element, playingBackgr
     const others = drawnObjects.filter((object) => ("part" in on ? !(object.kind === "part" && object.part === on.part) : object.item !== on.item)).map((object) => object.frame);
     // The line the answers stop at above the band is a guide too.
     if (band) others.push({ x: 0, y: bandLimit(band), w: STAGE_WIDTH, h: 0 });
-    setDrag({ target: on, handle, start, from: { x: event.clientX, y: event.clientY }, scale: found.scale, drawn: measured, others, now: null });
+    setDrag({ pressed: slide, target: on, handle, start, from: { x: event.clientX, y: event.clientY }, scale: found.scale, drawn: measured, others, now: null });
+  };
+  /** Ends a drag that moves nothing; the release still to come clicks no other part. */
+  const letGo = () => {
+    setDrag(null);
+    cancelled.current = true;
   };
   /** What a press means (`elementAtPoint`): the selected object anywhere in its frame, unless something is drawn over it there. */
   const pressAt = (event: MouseEvent | PointerEvent): ElementId => pressedAt(event, target ? element : null);
@@ -120,7 +130,10 @@ export function DesignArea({ quiz, index, slide, context, element, playingBackgr
     begin(event, on, null);
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (!drag) return;
+    if (!drag) {
+      if (held) letGo();
+      return;
+    }
     // Released where this area did not hear it (off it, before the drag held the pointer): the press is over.
     if (event.buttons === 0) {
       setDrag(null);
@@ -139,18 +152,20 @@ export function DesignArea({ quiz, index, slide, context, element, playingBackgr
     // A question's answers stay above the bar's band.
     const answers = "part" in drag.target && drag.target.part === "answers";
     const limit = answers && band ? bandLimit(band) : null;
+    // Kept on the stage as it moves or grows, as it will be once placed (`placeTarget`), with enough of it there to pick it up.
+    const whole = wholeOnStage(drag.target);
     const now = drag.handle
-      ? resizeFrame(drag.start, drag.handle, dx / drag.scale, dy / drag.scale, event.shiftKey !== keepsShape(slide, drag.target, drag.handle), drag.others, reach, limit)
+      ? resizeFrame(drag.start, drag.handle, dx / drag.scale, dy / drag.scale, event.shiftKey !== keepsShape(slide, drag.target, drag.handle), drag.others, reach, limit, whole)
       : moveFrame(drag.start, dx / drag.scale, dy / drag.scale, drag.others, reach);
-    // Kept on the stage as it moves, as it will be once placed (`placeTarget`), with enough of it there to pick it up.
-    const kept = drag.handle ? clampFrame(now.frame) : keptOnStage(clampFrame(now.frame), wholeOnStage(drag.target));
+    const kept = drag.handle ? clampFrame(now.frame) : keptOnStage(clampFrame(now.frame), whole);
     setDrag({ ...drag, now: { ...now, frame: answers && !drag.handle ? heldAboveBand(kept, band) : kept } });
   };
   // How much smaller than set the selected part's or text box's text is drawn to fit its box (`FreeSlide`), for a note.
   const [shrunk, setShrunk] = useState<number | null>(null);
   useLayoutEffect(() => {
     // The selected box's, or with the slide selected, the smallest of any box of text or answers.
-    const boxes = [...(area.current?.querySelectorAll<HTMLElement>(element === "slide" ? ".free-fit" : `[data-element="${element}"] > .free-fit`) ?? [])];
+    // An answer is fitted in the answers' box, marked as the first answer.
+    const boxes = [...(area.current?.querySelectorAll<HTMLElement>(element === "slide" ? ".free-fit" : `[data-element="${boxElementOf(slide, element)}"] > .free-fit`) ?? [])];
     const scales = boxes
       .filter((box) => box.querySelector(":scope > :is(.slide-title, .slide-text, .question-text, .explanation-text, .answers)"))
       .map((box) => Number(box.dataset.scale ?? 1));
@@ -165,9 +180,7 @@ export function DesignArea({ quiz, index, slide, context, element, playingBackgr
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      setDrag(null);
-      // The release that follows clicks no other part.
-      cancelled.current = true;
+      letGo();
     };
     window.addEventListener("keydown", cancel, true);
     return () => window.removeEventListener("keydown", cancel, true);
@@ -185,8 +198,9 @@ export function DesignArea({ quiz, index, slide, context, element, playingBackgr
     onSelect(parts[next]);
   };
   const onPointerUp = () => {
+    if (held && !drag) letGo();
     if (!drag) {
-      // A drag Escape cancelled: its release selects nothing either.
+      // A drag Escape or a change of the slide cancelled: its release selects nothing either.
       if (cancelled.current) {
         cancelled.current = false;
         dragged.current = true;

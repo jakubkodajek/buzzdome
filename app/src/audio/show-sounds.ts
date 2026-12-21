@@ -9,6 +9,7 @@ import { useBackendEvent, useClock, usePlayerVolume, useSoundLevels } from "../h
 import { useMediaUrl } from "../media";
 import { heardAtNow, msSinceHeard } from "../media-player";
 import { soundsOf } from "../quiz";
+import { heardBackground } from "../theme/background";
 import type { GameView, NowPlaying, Quiz, QuizSounds, SoundChoice, SoundSlot } from "../types";
 import { linearGain, playerLevel } from "./clip-player";
 import { choiceOf, isMusic, soundSource, type SoundSource } from "./library";
@@ -77,14 +78,17 @@ export function useShowSounds(view: GameView | null, quiz: Quiz | null, ducked: 
 
 /**
  * Whether sound other than the show's plays: the slide's sound, a sound or
- * a video the media player plays (`now`), or a slide video with sound,
- * which plays on the projector while the slide is up. The music makes way
- * for it.
+ * a video the media player plays (`now`), a slide video with sound, which
+ * plays on the projector while the slide is up, or a background video with
+ * sound (`heardBackground`) unless it is synced and the show holds, which
+ * pauses it. The music makes way for it.
  */
 export function otherSoundPlays(view: GameView | null, slideSoundPlays: boolean, now: NowPlaying | null): boolean {
   const video = view?.slide?.video ?? null;
   const mediaPlays = now !== null && now.kind !== "image" && now.sinceMs !== null;
-  return slideSoundPlays || mediaPlays || (video !== null && !video.muted && video.volume > 0);
+  const background = heardBackground(view?.slide);
+  const backgroundPlays = background !== null && !(background.sync && (view?.onHold ?? false));
+  return slideSoundPlays || mediaPlays || backgroundPlays || (video !== null && !video.muted && video.volume > 0);
 }
 
 /**

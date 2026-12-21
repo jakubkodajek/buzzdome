@@ -5,7 +5,7 @@ import { firstFailure, useFailedFiles, type ScreenMode } from "../slide-media";
 import { useTheme } from "../theme/context";
 import { textStyleCss } from "../theme/slide-style";
 import type { Frame, SlidePart } from "../types";
-import { fitScale, FitReport, MIN_FIT, overflowsBox } from "./fit-text";
+import { breakLongWords, fitApart, FitReport, overflowsBox, tooWide, type FitPart } from "./fit-text";
 import { type PlacedObject } from "./layout";
 
 /** What a slide draws for each of its parts in a free layout; a part it does not have now (no picture) draws nothing. */
@@ -138,20 +138,38 @@ function FreePicture({ file, frame, element, mode }: { file: string; frame: Fram
   );
 }
 
+/** A fitted box's texts whose words must fit its width: its bare texts, and its answers' tiles (with their texts in them). */
+const WORDED = ".slide-title, .slide-text, .question-text, .explanation-text, .explained-question, .answer";
+
+/**
+ * How far past its box, as a share of its font size, a free box's word may
+ * reach: none (a pixel), as it is drawn unbroken (slide.css) rather than
+ * broken at its last letter.
+ */
+const NO_OVERHANG = 0;
+
+/** The texts of a fitted box whose words must fit their width (`WORDED`). */
+function wordedIn(box: HTMLElement): HTMLElement[] {
+  return [...box.querySelectorAll<HTMLElement>(WORDED)];
+}
+
 /**
  * Whether a fitted box's content does not fit it: taller than the box by
- * more than its letters' overhang (`overflowsBox`), or an answer's text
- * taller than its tile. Only heights count: a long word wraps (slide.css),
- * and marks drawn past a tile's corner (the tick of a right answer) are no
- * text that does not fit.
+ * more than its letters' overhang (`overflowsBox`), an answer's text
+ * taller than its tile, or a text wider than its box (`tooWide`): while the
+ * box is fitted its words are kept whole (slide.css, `.fitting`), so a word
+ * too long for it counts, as on a slide laid out by its type. Marks drawn
+ * past a tile's corner (the tick of a right answer) are no text that does
+ * not fit.
  */
 function overflows(box: HTMLElement): boolean {
   const text = box.firstElementChild ?? box;
   if (overflowsBox({ scrollHeight: box.scrollHeight, clientHeight: box.clientHeight, fontSizePx: parseFloat(getComputedStyle(text).fontSize) || 0 })) return true;
-  return [...box.querySelectorAll<HTMLElement>(".answer")].some((tile) => {
+  const tall = [...box.querySelectorAll<HTMLElement>(".answer")].some((tile) => {
     const text = tile.querySelector<HTMLElement>(".answer-text");
     return text !== null && (text.offsetTop < -1 || text.offsetTop + text.offsetHeight > tile.clientHeight + 1);
   });
+  return tall || wordedIn(box).some((text) => tooWide(text, NO_OVERHANG));
 }
 
 /** Draws `box` (a `.free-fit`) at `scale`: laid out larger by it and scaled down into its frame. */
@@ -164,10 +182,11 @@ function setScale(box: HTMLElement, scale: number) {
 }
 
 /**
- * Fits each box of a free layout on its own: as large as its content fits,
- * down to the floor (`MIN_FIT`). Fitted again when `content` changes and
- * once a font has loaded; a box that still does not fit at the floor is
- * told to `FitReport`, so the editor warns.
+ * Fits each box of a free layout on its own (`fitApart`): as large as its
+ * content fits with its words whole, down to the floor (`MIN_FIT`), where
+ * a word too long for its box may break. Fitted again when `content`
+ * changes and once a font has loaded; a box that still does not fit at the
+ * floor is told to `FitReport`, so the editor warns.
  */
 function useFitFrames(screen: RefObject<HTMLElement | null>, content: string) {
   const report = useContext(FitReport);
@@ -176,17 +195,20 @@ function useFitFrames(screen: RefObject<HTMLElement | null>, content: string) {
     if (!element) return;
     const fit = () => {
       const boxes = [...element.querySelectorAll<HTMLElement>(".free-fit")];
-      let tooFull: string | null = null;
-      for (const box of boxes) {
-        const scale = fitScale((tried) => {
-          setScale(box, tried);
-          return overflows(box);
-        }, MIN_FIT);
-        setScale(box, scale);
-        // Named by its element, so the editor says which box it is.
-        if (tooFull === null && overflows(box)) tooFull = box.parentElement?.dataset.element ?? "slide";
-      }
-      report?.(tooFull);
+      // Measured with their words whole, not as the last fit let them break.
+      for (const box of boxes) for (const text of wordedIn(box)) text.removeAttribute("data-break-words");
+      const parts = boxes.map(
+        (box): FitPart => ({
+          set: (scale) => setScale(box, scale),
+          overflows: () => overflows(box),
+          breakWords: () => breakLongWords(wordedIn(box), NO_OVERHANG),
+        }),
+      );
+      // Words kept whole: slide.css, `.fitting`.
+      fitApart(parts, (keep) => element.classList.toggle("fitting", keep));
+      // As drawn, where a word too long for its box at the floor breaks inside it; named by its element, so the editor says which box it is.
+      const tooFull = boxes.find(overflows);
+      report?.(tooFull ? (tooFull.parentElement?.dataset.element ?? "slide") : null);
     };
     fit();
     document.fonts?.addEventListener("loadingdone", fit);

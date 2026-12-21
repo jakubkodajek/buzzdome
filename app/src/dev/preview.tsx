@@ -105,6 +105,8 @@ const lightsStore = params.get("lights");
 const oneMonitor = params.get("monitors") === "one";
 /** `stalls`: the voices download connects without end, as on a captive network. */
 const voicesStall = params.get("voices") === "stalls";
+/** `rawOnly`: a chosen device is connected that the app reads raw reports only from, so it reads no buzzer. */
+const receiverRawOnly = params.get("receiver") === "rawOnly";
 /** The slides, the fourth broken when asked (`broken`). */
 const maybeBroken = (slides: Quiz["slides"]): Quiz["slides"] =>
   broken === "slide" ? slides.map((slide, i) => (i === 3 ? ({ ...slide, answers: null } as unknown as Quiz["slides"][number]) : slide)) : slides;
@@ -742,6 +744,25 @@ const SCENES: Record<string, GameView | null> = {
     buzzes: [{ buzzer: 3, button: "big", state: "answering" }],
     controls: { ...NO_CONTROLS, judge: true, restartQuestion: true },
   }),
+  // A free title and a text box with one long word in a narrow frame: drawn smaller with the word whole, not broken at
+  // full size; a word too long for its box even at the floor (the box at the right) breaks, drawn as large as it fits so.
+  freeLongWord: view({
+    phase: { phase: "billboard" },
+    slideIndex: 0,
+    slide: {
+      ...quiz.slides[0],
+      title: "Nejneobhospodařovávatelnějšími",
+      layout: [
+        { kind: "part", part: "title", x: 660, y: 200, w: 600, h: 300 },
+        { kind: "text", text: "Nejneobhospodařovávatelnějšími", x: 660, y: 600, w: 600, h: 300 },
+        { kind: "text", text: LONG_WORD, x: 1400, y: 200, w: 300, h: 300 },
+      ],
+    } as Quiz["slides"][number],
+  }, "nextSlide"),
+  // Free answers in a narrow frame, one a long word: the answers drawn smaller with it whole.
+  freeLongWordAnswers: view({
+    slide: { ...quiz.slides[1], answers: ["Nejneobhospodařovávatelnějšími", "Ano", "Ne", "Možná"], layout: [{ kind: "part", part: "question", x: 60, y: 160, w: 1080, h: 260 }, { kind: "part", part: "answers", x: 40, y: 440, w: 900, h: 400 }] } as Quiz["slides"][number],
+  }, "startQuestion"),
   // A text box too small for its text: drawn smaller, down to the floor.
   freeSmallBox: view({ phase: { phase: "billboard" }, slideIndex: 0, slide: { ...quiz.slides[0], layout: [{ kind: "text", text: words(400), x: 700, y: 400, w: 500, h: 200 }] } }, "nextSlide"),
 };
@@ -874,7 +895,7 @@ const SHEET_IMPORT: SheetImport = {
 /** Other backend calls that change something, as `{ cmd, ...payload }`, for the same checks. */
 const called: unknown[] = [];
 (window as unknown as { called: unknown[] }).called = called;
-/** A venue's lights for the Lights tab: two fixtures, three looks. */
+/** A venue's lights for the Lights tab: three fixtures, three looks. */
 /** The buzzers' default colours (`colours::LightColours`). */
 const BUZZER_COLOURS: LightColours = { off: "#000000", ready: "#0000ff", answered: "#2a2a2a", waiting: "#ffff00", locked: "#2a2a2a", first: "#ffffff", correct: "#00ff00", wrong: "#ff0000" };
 
@@ -889,6 +910,8 @@ const LIGHTS_SETUP: LightsSetup = {
       channels: [{ kind: "dimmer" }, { kind: "red" }, { kind: "green" }, { kind: "blue" }, { kind: "shutter", open: 10, closed: 0 }, { kind: "fixed", value: 0 }, { kind: "unused" }],
       labels: ["Dimmer", "Red", "Green", "Blue", "Shutter", "Mode", "Speed"],
     },
+    // A library mode whose dimmer is a range: the colours go out at full, the range carries the level.
+    { id: 3, name: "Wash", address: 17, channels: [{ kind: "dimmerRange", dark: 0, bright: 240 }, { kind: "red" }, { kind: "green" }, { kind: "blue" }], labels: [] },
   ],
   looks: [
     { id: 1, name: "Uvítání", colors: ["#FF8800", "#AA00FF"], intensity: 80, effect: "chase", stepMs: 1500, fadeMs: 1000, fixtures: [], strobe: 0, channels: [] },
@@ -1390,10 +1413,12 @@ mockIPC(
         return new Promise((resolve) => setTimeout(() => resolve("Vítejte v pekárně Novák, pečeme od roku 1921."), 500));
       case "receiver_info":
         return {
-          status: { kind: "error", problem: "cannotOpen", detail: "access denied" },
+          status: receiverRawOnly
+            ? { kind: "connected", device: { path: "1", vendorId: 0x046d, productId: 0xc52b, manufacturer: "Logitech", product: "USB Receiver", serialNumber: null, usagePage: 1, usage: 6, interfaceNumber: 0 }, protocol: { type: "rawOnly" }, hasLights: false, learnable: true }
+            : { kind: "error", problem: "cannotOpen", detail: "access denied" },
           initError: null,
           settingsError: null,
-          chosen: null,
+          chosen: receiverRawOnly ? { vendorId: 0x046d, productId: 0xc52b, usagePage: 1, interfaceNumber: 0 } : null,
           learnedButtons: 0,
           learn: { active: false, buzzer: null, button: null, samples: 0, canSave: false },
           recent: [],
@@ -1435,10 +1460,11 @@ mockIPC(
       case "lights_check_change":
         return null;
       case "lights_universe": {
-        // The first fixture in the "Question" blue, the second in red.
+        // The first fixture in the "Question" blue, the second in red, the third in green at a quarter.
         const slots = new Array<number>(512).fill(0);
         slots.splice(0, 4, 255, 0, 80, 255);
         slots.splice(8, 7, 200, 255, 0, 0, 0, 0, 0);
+        slots.splice(16, 4, 60, 0, 255, 0);
         return slots;
       }
       case "lights_library":

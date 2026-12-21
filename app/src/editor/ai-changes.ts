@@ -4,7 +4,7 @@
 import type { Category, Quiz, QuizChange } from "../types";
 import { applyEdit, type Edit } from "./history";
 import { selectIds, type SlideSelection } from "./selection";
-import { withFreshIds } from "./slides";
+import { forgetCategory, withFreshIds } from "./slides";
 
 /** What the changes did, for the note in the panel. */
 export interface ChangeCounts {
@@ -132,7 +132,9 @@ export function changeEdits(quiz: Quiz, asked: Quiz, changes: readonly QuizChang
       case "replaceSlide": {
         const before = now.slides[indexOf(change.slide.id)];
         if (!before || changedSince(asked.slides.find((s) => s.id === before.id), quiz.slides.find((s) => s.id === before.id))) break;
-        const slide = change.slide;
+        // A category the quiz no longer has (the quizmaster changed or deleted the categories meanwhile) is left out, as for added slides.
+        const known = change.slide.category === undefined || (now.categories ?? []).some((category) => category.id === change.slide.category);
+        const slide = known ? change.slide : forgetCategory(change.slide);
         if (push({ type: "updateSlide", id: slide.id, update: () => slide })) counts.changed++;
         break;
       }

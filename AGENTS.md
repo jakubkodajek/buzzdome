@@ -62,7 +62,7 @@ on `PATH` first (macOS dev machine).
 | E2E tests of the real app (Linux; needs `tauri-driver`, `webkit2gtk-driver`, `xvfb`, `xdotool`. Windows only on CI: they use the real app data) | `cd app && npm run tauri build -- --debug --no-bundle && xvfb-run -a npm run e2e` |
 | random shows / crash drills (more, or replay one) | `SOAK_SHOWS=5000 cargo test --release -p show-sim`; `SOAK_SEED=<n> cargo test -p buzzdome crash_drill` |
 | UI preview in a browser (mocked backend) | `cd app && npm run dev`, then `/preview.html?window=host&scene=running` (scenes in `app/src/dev/preview.tsx`) |
-| nightly soak and E2E | CI: `.github/workflows/nightly.yml` every night main changed, and on "Run workflow" |
+| nightly soak and E2E | CI: `.github/workflows/nightly.yml` every night until a night's soak has passed on main's head, and on "Run workflow" |
 | test installers (unsigned) | CI: `.github/workflows/build.yml` on "Run workflow"; artifacts `buzzdome-windows`, `buzzdome-macos`, `buzzdome-linux` |
 | release (signed, offered to installed apps) | push an annotated tag `v<version>` of main: `.github/workflows/release.yml` (`docs/releasing.md`) |
 | the app as an AI app's MCP server (no window; folder and instructions from `ai.json` in the app's data) | `target/debug/buzzdome --mcp` (`docs/ai-assistants.md`) |
@@ -151,8 +151,9 @@ before calling a change done.
 - English for all code, comments, commit messages, docs and identifiers.
 - Installed apps update themselves from GitHub releases of this repository, so
   only a release reaches them. To release: raise `version` in
-  `app/src-tauri/tauri.conf.json`, merge to main, wait for `check` and
-  `windows-tests`, then push an annotated tag of that commit,
+  `app/src-tauri/tauri.conf.json`, merge to main, wait for `check`,
+  `windows-tests`, `e2e / linux` and `e2e / windows`, then push an
+  annotated tag of that commit,
   `git tag -a v<version> -m "<notes in Czech>" -m "[en]" -m "<notes in English>" origin/main && git push origin v<version>`,
   and Jakub approves the run (Review deployments, environment `release`).
   The tag's message is what the quizmaster reads before updating, in the

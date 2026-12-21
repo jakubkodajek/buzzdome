@@ -516,9 +516,28 @@ fn replace_file(dest: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<
     sync_dir(dest.parent().unwrap_or(Path::new(".")))
 }
 
+/// The longest file name, in bytes, that its temporary twin (`twin_name`)
+/// holds whole; a twin is up to 40 bytes longer than the name it holds.
+const WHOLE_NAME_IN_TWIN: usize = 120;
+/// How much of a longer name its twin holds, in bytes, before a hash of
+/// all of it.
+const NAME_START_IN_TWIN: usize = 80;
+
 /// The temporary twin of the file `name` for write `n` of process `pid`.
 fn twin_name(name: &str, pid: u32, n: u64) -> String {
-    format!(".{name}.{pid}-{n}.saving")
+    format!(".{}.{pid}-{n}.saving", twin_key(name))
+}
+
+/// What a twin of the file `name` is named after: the name itself, or for
+/// a long one its start and a hash of all of it, so the twin's name stays
+/// within the 255 a file system allows when the file's own does.
+fn twin_key(name: &str) -> String {
+    if name.len() <= WHOLE_NAME_IN_TWIN {
+        return name.to_string();
+    }
+    let cut = (0..=NAME_START_IN_TWIN).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+    let hash: String = Sha256::digest(name.as_bytes())[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}~{hash}", &name[..cut])
 }
 
 /// Removes the temporary twins of `dest` (named `name`) that another
@@ -528,10 +547,12 @@ fn twin_name(name: &str, pid: u32, n: u64) -> String {
 fn remove_stale_twins(dest: &Path, name: &str) {
     let folder = dest.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(entries) = fs::read_dir(folder) else { return };
-    let prefix = format!(".{name}.");
+    // Builds before twins of long names were short named theirs after the whole name.
+    let prefixes = [format!(".{}.", twin_key(name)), format!(".{name}.")];
     for entry in entries.flatten() {
         let file_name = entry.file_name();
-        let Some(writer) = file_name.to_str().and_then(|f| f.strip_prefix(&prefix)).and_then(|rest| rest.strip_suffix(".saving")) else {
+        let writer = file_name.to_str().and_then(|f| prefixes.iter().find_map(|prefix| f.strip_prefix(prefix.as_str())));
+        let Some(writer) = writer.and_then(|rest| rest.strip_suffix(".saving")) else {
             continue;
         };
         let foreign = writer.split_once('-').is_some_and(|(pid, n)| {
@@ -1361,6 +1382,43 @@ mod tests {
             assert!(kept.exists(), "{kept:?} stays");
         }
         assert_eq!(fs::read(&dest).unwrap(), b"quiz");
+    }
+
+    #[test]
+    fn a_file_with_a_name_near_the_longest_saves_through_a_short_temporary_twin() {
+        let folder = temp("save-long-name");
+        for name in [format!("{}.csv", "a".repeat(250)), format!("{}.quiz", "ž".repeat(125))] {
+            let dest = folder.join(&name);
+            assert!(name.len() >= 254 && twin_name(&name, u32::MAX, u64::MAX).len() <= 160, "{name}");
+            write_atomic(&dest, b"quiz").unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), b"quiz");
+            write_atomic(&dest, b"again").unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), b"again");
+        }
+        let names: Vec<String> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names.len(), 2, "no temporary file is left: {names:?}");
+        // A short name's twin is named after it whole, as before.
+        assert_eq!(twin_name("round.quiz", 12, 3), ".round.quiz.12-3.saving");
+    }
+
+    #[test]
+    fn a_write_removes_the_stale_twins_of_a_long_name_in_either_form() {
+        let folder = temp("save-stale-long-twins");
+        let name = format!("{}.quiz", "b".repeat(150));
+        let dest = folder.join(&name);
+        let long_ago = SystemTime::now() - STALE_TWIN_AFTER - Duration::from_secs(60);
+        let leave = |name: String| {
+            let path = folder.join(name);
+            File::create(&path).and_then(|file| file.set_modified(long_ago)).unwrap();
+            path
+        };
+        let short = leave(twin_name(&name, u32::MAX, 7));
+        let whole = leave(format!(".{name}.{}-7.saving", u32::MAX));
+        // Another long name that starts the same has twins of its own.
+        let other = leave(twin_name(&format!("{}.quiz", "b".repeat(151)), u32::MAX, 7));
+        write_atomic(&dest, b"quiz").unwrap();
+        assert!(!short.exists() && !whole.exists(), "both forms of a crashed write's twin go");
+        assert!(other.exists(), "another file's twin stays");
     }
 
     #[test]

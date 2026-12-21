@@ -108,15 +108,18 @@ export function isFieldTarget(target: EventTarget | null): boolean {
 
 /**
  * The control a pointer pick (`pointerup` on `target`) leaves focused that
- * would take the arrow keys a clicker sends: a slider, or a choice of a
- * radio group, whose arrows choose another. While a show runs it lets go of
- * focus, so the arrows move the show and not the control unseen; a keyboard
- * user who tabbed into one keeps its arrows. Null for any other target.
+ * would take the keys a clicker sends: a slider, or a choice of a radio
+ * group, whose arrows choose another; or a control that is a button by its
+ * role only (a buzzer chip), which takes Space itself. While a show runs
+ * it lets go of focus, so the keys move the show and not the control
+ * unseen; a keyboard user who tabbed into one keeps its keys. Null for any
+ * other target.
  */
 export function pointerFocusToDrop(target: EventTarget | null): HTMLElement | null {
   const element = target as (KeyTarget & { closest?: (selector: string) => Element | null }) | null;
   if (element?.tagName === "INPUT" && element.type === "range") return element as HTMLElement;
-  return (element?.closest?.('[role="radio"]') as HTMLElement | null | undefined) ?? null;
+  const control = element?.closest?.('[role="radio"]') ?? element?.closest?.('[role="button"]');
+  return (control as HTMLElement | null | undefined) ?? null;
 }
 
 /** The keys a slider moves by, but for Page Up and Page Down, which a clicker sends to step the show. */
@@ -205,7 +208,7 @@ export function useShortcuts(view: GameView | null, onToggleProjector?: () => vo
       const command = commandForKey(key, view, director);
       if (command) dispatch(command);
     };
-    // A slider or a radio choice keeps no focus once let go, so the arrow keys never move it unseen.
+    // A slider, a radio choice or a buzzer chip keeps no focus once let go, so the show's keys never move it unseen.
     const onPointerUp = (event: PointerEvent) => {
       if (view) pointerFocusToDrop(event.target)?.blur();
     };

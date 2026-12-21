@@ -21,6 +21,7 @@ fn the_listener_hears_what_the_voice_says() {
         question: "Která řeka protéká Prahou? Je to Vltava, nejdelší řeka v Česku.".into(),
         answers: vec![],
         correct: false,
+        right: vec![],
         language: quiz_core::QuizLanguage::Cs,
         voice: 0,
         speed: quiz_core::DEFAULT_VOICE_SPEED,

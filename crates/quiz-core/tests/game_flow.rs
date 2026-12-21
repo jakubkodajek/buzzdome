@@ -322,6 +322,30 @@ fn renaming_a_player_to_a_name_another_has_takes_it_from_them() {
     assert!(replayed.players().map(|p| &p.name).eq(show.game.players().map(|p| &p.name)));
 }
 
+/// Buzzer 1 paired with the team Owls, then buzzer 2 added by hand under
+/// the same name, typed another way, in a show begun under `rules_version`.
+fn added_under_a_name_another_has(rules_version: u32) -> Show {
+    let mut show = Show::under(rules_version, vec![question("q1", AnswerMode::Everyone)]);
+    show.run(0, Command::SetTeams { names: names(&["Owls"]) }).unwrap();
+    show.press(0, 1, Button::Big);
+    show.run(0, Command::PairTeam { buzzer: 1, name: "Owls".into() }).unwrap();
+    show.run(0, Command::AddPlayer { buzzer: 2, name: " owls".into() }).unwrap();
+    show
+}
+
+#[test]
+fn adding_a_player_with_a_name_another_has_takes_it_from_them() {
+    let show = added_under_a_name_another_has(RULES_VERSION);
+    let names_now: Vec<(u16, String)> = show.game.players().map(|p| (p.buzzer, p.name.clone())).collect();
+    assert_eq!(names_now, vec![(1, String::new()), (2, "owls".into())], "a name is never on two buzzers");
+    assert_eq!(teams(&show.game), vec![("Owls".into(), Some(2))]);
+    assert_eq!(Game::replay(show.game.quiz().clone(), &show.journal, RULES_VERSION), show.game);
+
+    // A show begun before rules version 10 replays with the name on both, as it was played.
+    let older = added_under_a_name_another_has(9);
+    assert_eq!(older.game.players().filter(|p| p.name.eq_ignore_ascii_case("owls")).count(), 2);
+}
+
 #[test]
 fn everyone_answers_scores_by_speed_and_closes_when_all_answered() {
     let mut show = Show::new(vec![question("q1", AnswerMode::Everyone)]);
@@ -2724,6 +2748,42 @@ fn a_clock_left_to_run_out_closes_at_time_up_as_everyone_having_answered() {
     assert_eq!(step(&show.game), QuestionStep::Closed);
 }
 
+/// A question everyone answered whose clock is left to run out, with the
+/// step everyone answering takes, running from 2 000 to 12 000, in a show
+/// begun under `rules_version`.
+fn run_out_and_everyone_answered(rules_version: u32) -> Show {
+    everyone_answered(running(show_setting_under(rules_version, vec![question("q1", AnswerMode::Everyone)], |s| {
+        s.run_clock_out = true;
+        s.all_answered = AllAnswered::Reveal;
+    })))
+}
+
+#[test]
+fn next_and_end_question_in_the_grace_after_time_up_both_take_the_step_everyone_answering_takes() {
+    let auto_reveal = Some(AutoStepView { action: AutoStep::Reveal, in_ms: 3_000, total_ms: 3_000 });
+    for command in [Command::Next, Command::CloseQuestion] {
+        // Ended 100 ms after zero, as time up would end it 150 ms later.
+        let mut show = run_out_and_everyone_answered(RULES_VERSION);
+        show.run(12_100, command.clone()).unwrap();
+        assert_eq!(step(&show.game), QuestionStep::Closed);
+        assert_eq!(show.game.view(12_100).auto_step, auto_reveal, "{command:?}");
+        assert_eq!(show.game.due_command(15_100), Some(Command::Next), "{command:?}");
+        assert_eq!(Game::replay(show.game.quiz().clone(), &show.journal, RULES_VERSION), show.game);
+        // Ended before time up, it waits for the quizmaster either way.
+        let mut show = run_out_and_everyone_answered(RULES_VERSION);
+        show.run(11_900, command.clone()).unwrap();
+        assert_eq!((show.game.view(11_900).auto_step, show.game.due_command(600_000)), (None, None), "{command:?}");
+    }
+
+    // A show begun before rules version 10 waited for Next after Next in the grace.
+    let mut older = run_out_and_everyone_answered(9);
+    older.run(12_100, Command::Next).unwrap();
+    assert_eq!((older.game.view(12_100).auto_step, older.game.due_command(600_000)), (None, None));
+    let mut older = run_out_and_everyone_answered(9);
+    older.run(12_100, Command::CloseQuestion).unwrap();
+    assert_eq!(older.game.view(12_100).auto_step, auto_reveal);
+}
+
 #[test]
 fn a_player_can_change_their_answer_while_the_question_runs_if_the_quiz_lets_them() {
     let mut show = running(show_setting(vec![question("q1", AnswerMode::Everyone)], |s| s.change_answer = true));
@@ -3365,6 +3425,47 @@ fn a_joker_is_played_between_questions_for_the_next_one() {
 
     // Under rules version 6 a joker waits for its question.
     let older = Game::replay(quiz, &show.journal[..3], 6);
+    assert_eq!(older.joker_slide(), None);
+    assert!(!older.controls().set_joker);
+}
+
+#[test]
+fn a_joker_is_played_on_an_interim_ranking_shown_in_full_for_the_question_after_it() {
+    let slides = vec![question("q1", AnswerMode::Everyone), final_slide("interim"), question("q2", AnswerMode::Everyone)];
+    let mut quiz = Quiz::new("Test", slides);
+    quiz.settings.jokers = 1;
+    let mut show = Show { game: Game::new(quiz.clone()), journal: Vec::new() };
+    show.press(0, 1, Button::Big);
+    show.press(0, 2, Button::Big);
+    show.run(1_000, Command::Next).unwrap();
+    show.press(1_500, 1, Button::B);
+    show.press(1_500, 2, Button::A);
+    show.run(2_000, Command::Next).unwrap(); // the answer
+    show.run(3_000, Command::Next).unwrap(); // the interim ranking
+    // Not during the drum roll and the places, while Next stays on the slide.
+    for step in 0..FINAL_LAST_STEP {
+        assert_eq!(show.game.phase(), &Phase::Final { step });
+        assert_eq!(show.game.joker_slide(), None, "step {step}");
+        assert!(!show.game.controls().set_joker);
+        show.run(4_000 + u64::from(step), Command::Next).unwrap();
+    }
+    // Shown in full, the ranking is the slide just before the question.
+    assert_eq!(show.game.phase(), &Phase::Final { step: FINAL_LAST_STEP });
+    assert_eq!(show.game.joker_slide(), Some(2));
+    assert!(show.game.controls().set_joker);
+    let before_the_joker = show.journal.len();
+    show.run(5_000, Command::SetJoker { buzzer: 1, on: true }).unwrap();
+    assert!(show.game.joker_chosen(1) && show.game.jokers_left(1) == 0);
+
+    // The question starts as it is shown, with the joker on.
+    show.run(6_000, Command::Next).unwrap();
+    assert!(matches!(step(&show.game), QuestionStep::Running { .. }));
+    assert!(show.game.plays_joker(1) && !show.game.plays_joker(2));
+    assert_eq!(Game::replay(quiz.clone(), &show.journal, RULES_VERSION), show.game);
+
+    // A show begun before rules version 10 took no joker there.
+    let older = Game::replay(quiz, &show.journal[..before_the_joker], 9);
+    assert_eq!(older.phase(), &Phase::Final { step: FINAL_LAST_STEP });
     assert_eq!(older.joker_slide(), None);
     assert!(!older.controls().set_joker);
 }

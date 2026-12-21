@@ -110,6 +110,30 @@ describe("the AI assistant's changes", () => {
     expect(result.counts).toMatchObject({ changed: 1, quiz: 1 });
   });
 
+  it("keep a changed slide out of a category the quiz does not have once the quizmaster changed the categories meanwhile", () => {
+    const old = newCategory("c-1", "Staré");
+    const asked: Quiz = { ...quiz, categories: [old] };
+    const renamed: Quiz = { ...asked, categories: [{ ...old, name: "Moje" }] };
+    const result = made(renamed, [
+      { type: "setCategories", categories: [old, newCategory("c-2", "Nová")] },
+      { type: "replaceSlide", slide: { ...asked.slides[0], category: "c-2", notes: "modelu" } },
+    ], asked);
+    expect(result.quiz.categories?.map((c) => c.id)).toEqual(["c-1"]);
+    expect(result.quiz.slides[0].notes).toBe("modelu");
+    expect(result.quiz.slides[0].category).toBeUndefined();
+    expect(result.counts).toMatchObject({ changed: 1, quiz: 0, skipped: 1 });
+  });
+
+  it("keep a changed slide out of a category the quizmaster deleted meanwhile", () => {
+    const sport = newCategory("c-1", "Sport");
+    const asked: Quiz = { ...quiz, categories: [sport] };
+    const history = applyEdit(asked, { type: "removeCategory", id: "c-1" });
+    const result = made(history, [{ type: "replaceSlide", slide: { ...asked.slides[1], category: "c-1", notes: "modelu" } }], asked);
+    expect(result.quiz.categories).toEqual([]);
+    expect(result.quiz.slides[1].notes).toBe("modelu");
+    expect(result.quiz.slides[1].category).toBeUndefined();
+  });
+
   // The same cases `quiz_edits.rs` makes for the MCP server: the two must make them alike.
   const fixture = JSON.parse(readFileSync(new URL("../../../crates/quiz-ai/tests/fixtures/quiz-changes.json", import.meta.url), "utf8") as string) as {
     cases: { name: string; quiz: Quiz; changes: QuizChange[]; expected: Quiz }[];

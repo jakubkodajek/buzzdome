@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useApp } from "../app-context";
-import { sameSpan } from "../audio/clip-player";
+import { useLatest } from "../hooks";
 import { MAX_DECODED_MINUTES } from "../audio/decode";
 import { decibels } from "../format";
 import { mediaFileName, mediaUrl } from "../media";
@@ -8,7 +8,7 @@ import type { Slide } from "../types";
 import type { OpenQuiz } from "./editor-state";
 import type { Edit } from "./history";
 import { LoudnessDialog } from "./LoudnessDialog";
-import { LOUDNESS_STATUS_KEYS, measureSound, normalizedGain, readLoudnessTarget, unreadSound } from "./normalize";
+import { gainsStillMeasured, LOUDNESS_STATUS_KEYS, measureSound, normalizedGain, playsMeasured, readLoudnessTarget, unreadSound } from "./normalize";
 import { setSoundOptions, setVideoOptions } from "./slides";
 import { TrimDialog } from "./TrimDialog";
 import { VideoTrimDialog } from "./VideoTrimDialog";
@@ -37,6 +37,8 @@ export function useSoundTools(open: OpenQuiz | null, edit: (edit: Edit, mergeKey
   const [trimOf, setTrimOf] = useState<{ id: string; media: "sound" | "video" } | null>(null);
   const [loudness, setLoudness] = useState(false);
   const quiz = open?.history.present ?? null;
+  // The quiz as it is when a measurement ends, which may be long after it began.
+  const latestQuiz = useLatest(quiz);
   const slides = quiz?.slides ?? [];
   const trimSlide = trimOf === null ? undefined : slides.find((s) => s.id === trimOf.id);
   // A change made meanwhile (an AI reply, a picked picture that replaces the video) can take the trimmed sound or video away.
@@ -55,10 +57,14 @@ export function useSoundTools(open: OpenQuiz | null, edit: (edit: Edit, mergeKey
     if (!open || !sound) return;
     measureSound(mediaUrl(open.mediaRoot, sound.file), sound).then(
       (measured) => {
+        // Only while the slide still plays the part that was measured: another file or part picked meanwhile is left as it is.
+        const stillMeasured = (s: Slide | undefined) => playsMeasured(s?.sound, sound);
+        const now = latestQuiz.current;
+        if (now && !stillMeasured(now.slides.find((s) => s.id === id))) return caution(t("normalizeSoundChanged"));
         const change = normalizedGain(sound.gainDb, measured, readLoudnessTarget());
         const { gainDb } = change;
-        // Only while the sound still plays the part that was measured; measured once the editor no longer takes it, nothing changed.
-        const taken = gainDb === null || updateSlide(id, (s) => (s.sound?.file === sound.file && sameSpan(s.sound.part, sound.part) ? setSoundOptions(s, { gainDb }) : s));
+        // Measured once the editor no longer takes it, nothing changed.
+        const taken = gainDb === null || updateSlide(id, (s) => (stillMeasured(s) ? setSoundOptions(s, { gainDb }) : s));
         if (!taken) return caution(t("normalizeNotTaken"));
         // Silent, too short or limited: it did not come out as asked.
         const done = change.status === "changed" || change.status === "atTarget";
@@ -100,8 +106,18 @@ export function useSoundTools(open: OpenQuiz | null, edit: (edit: Edit, mergeKey
           quiz={quiz}
           mediaRoot={open.mediaRoot}
           onApply={(gains) => {
-            edit({ type: "batch", edits: [...gains].map(([id, gainDb]) => ({ type: "updateSlide", id, update: (s: Slide) => setSoundOptions(s, { gainDb }) })) });
-            notify(t("loudnessApplied", { n: gains.size }));
+            // Only where the slide still plays the file and part measured, as for one sound.
+            const { kept, changed } = gainsStillMeasured(latestQuiz.current?.slides ?? [], gains);
+            const edits: Edit[] = kept.map(([id, { gainDb, sound }]) => ({
+              type: "updateSlide",
+              id,
+              update: (s: Slide) => (playsMeasured(s.sound, sound) ? setSoundOptions(s, { gainDb }) : s),
+            }));
+            if (edits.length > 0) {
+              edit({ type: "batch", edits });
+              notify(t("loudnessApplied", { n: edits.length }));
+            }
+            if (changed > 0) caution(t("loudnessSomeChanged", { n: changed }));
           }}
           onClose={() => setLoudness(false)}
         />

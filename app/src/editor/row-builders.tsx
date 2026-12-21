@@ -12,7 +12,7 @@ import { FontBox } from "./FontPicker";
 import { addMyGradient, GRADIENT_KINDS } from "./gradients";
 import { GradientBox } from "./GradientPicker";
 import type { FontValue, PropertyRow } from "./property-rows";
-import type { TextSizing } from "../theme/text-size";
+import { shownSize, type TextSizing } from "../theme/text-size";
 
 export type RowOptions = Pick<PropertyRow, "wide" | "rare">;
 
@@ -162,21 +162,33 @@ export function rowBuilders(t: Translate) {
     });
   };
 
-  /** A text's font, size, bold, italic and underline; what is left out is the theme's. */
+  /**
+   * A text's font, size, bold, italic and underline; what is left out is
+   * the theme's. Its row's value is the font as drawn (`RowValue`), which
+   * `place` stores for each text it is set on.
+   */
   const fontRow = (
     id: string,
     label: StringKey,
     description: StringKey,
-    font: { value: FontValue; themeBold: boolean; sizing: TextSizing; change: (change: Partial<FontValue>) => void; resize: (shown: number) => void },
+    font: {
+      value: FontValue;
+      themeBold: boolean;
+      sizing: TextSizing;
+      change: (change: Partial<FontValue>) => void;
+      resize: (shown: number) => void;
+      place: (drawn: FontValue) => void;
+    },
     options: RowOptions = {},
   ) => {
-    const { value, themeBold, sizing, change, resize } = font;
-    // Every field, so what the pasted font leaves out goes back to the theme's.
-    const set = ({ font, size, bold, italic, underline }: FontValue) => change({ font, size, bold, italic, underline });
+    const { value, themeBold, sizing, change, resize, place } = font;
+    const drawn: FontValue = { font: value.font, size: shownSize(value.size, sizing), bold: value.bold ?? themeBold, italic: value.italic, underline: value.underline };
+    // The theme's look as drawn, for whether Reset changes anything (`resetValue` sets each text's own theme's).
+    const initial: FontValue = { size: shownSize(undefined, sizing), bold: themeBold };
     return row(id, label, description, <FontBox label={t(label)} value={value} themeBold={themeBold} sizing={sizing} onChange={change} onSize={resize} />, {
       wide: true,
       ...options,
-      value: { kind: "font", value, initial: {}, set },
+      value: { kind: "font", value: drawn, initial, set: place },
     });
   };
 

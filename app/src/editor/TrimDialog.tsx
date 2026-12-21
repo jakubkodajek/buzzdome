@@ -67,6 +67,8 @@ export function TrimDialog({ url, name, sound, canReplay, onApply, onClose }: Tr
       open.current = false;
     };
   }, []);
+  /** The quizmaster is asked whether to discard the edits (Cancel, Escape): a measurement that ends meanwhile changes nothing. */
+  const asking = useRef(false);
   /** Why the file could not be read. */
   const [failed, setFailed] = useState<UnreadSound | null>(null);
   const [cursorMs, setCursorMs] = useState(sound.part.fromMs);
@@ -257,8 +259,8 @@ export function TrimDialog({ url, name, sound, canReplay, onApply, onClose }: Tr
       } finally {
         if (open.current) setMeasuring(false);
       }
-      // Closed while measuring: nothing changes.
-      if (!open.current) return;
+      // Closed or cancelled while measuring: nothing changes.
+      if (!open.current || asking.current) return;
     }
     onApply({ ...trimmed, gainDb });
     onClose();
@@ -272,6 +274,7 @@ export function TrimDialog({ url, name, sound, canReplay, onApply, onClose }: Tr
       className="trim-dialog"
       onClose={onClose}
       dirty={parts.changed}
+      onAsk={(asked) => (asking.current = asked)}
       footer={(cancel) => (
         <>
           {measuring && (

@@ -34,6 +34,15 @@ pub enum Control {
     Resume { stage: Stage, kept: Option<LookId> },
 }
 
+/// What reaches the lights thread: the app's controls, and its letting go
+/// of the output (`Lights::release`, `Lights::reopen`).
+enum Message {
+    Control(Control),
+    /// Lets go of the output and says so on the sender.
+    Release(Sender<()>),
+    Reopen,
+}
+
 /// What the quizmaster set by hand that the lights take from their first
 /// frame: kept from before a restart, so a blacked-out room gets no lit
 /// frame as the app starts.
@@ -48,7 +57,8 @@ pub struct Held {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OutputStatus {
-    /// No output chosen.
+    /// No output chosen, or it was let go of as the app ends
+    /// (`Lights::release`).
     Off,
     Connected { name: String },
     /// Opening or sending failed; it is tried again every `RETRY_AFTER`.
@@ -93,7 +103,7 @@ struct Shared {
 
 /// The app's handle on the lights thread.
 pub struct Lights {
-    controls: Sender<Control>,
+    controls: Sender<Message>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -120,6 +130,8 @@ impl Lights {
             output: None,
             warming_up: 0,
             output_retry: None,
+            sent_one: false,
+            released: false,
             shared: shared.clone(),
             openers,
             notify: Box::new(notify),
@@ -134,7 +146,26 @@ impl Lights {
     /// Queues `control` for the lights thread. A thread that ended (it
     /// never does while the app runs) takes nothing.
     pub fn send(&self, control: Control) {
-        let _ = self.controls.send(control);
+        let _ = self.controls.send(Message::Control(control));
+    }
+
+    /// Lets go of the output as the app ends (it quits, or installs an
+    /// update): its fixtures go dark when the output asks for that
+    /// (`DmxOutput::dark_frames_at_release`), and keep their last frame
+    /// otherwise. No frame is sent after it, until `reopen`. Waits at most
+    /// `wait` for the thread to do it, and says whether it did.
+    pub fn release(&self, wait: Duration) -> bool {
+        let (done, released) = mpsc::channel();
+        if self.controls.send(Message::Release(done)).is_err() {
+            return true;
+        }
+        released.recv_timeout(wait).is_ok()
+    }
+
+    /// Opens the output again after `release`, as when the update it was
+    /// let go of for did not install.
+    pub fn reopen(&self) {
+        let _ = self.controls.send(Message::Reopen);
     }
 
     pub fn status(&self) -> LightsStatus {
@@ -182,6 +213,11 @@ struct Thread {
     warming_up: u32,
     /// When to open the output again; none while it is open or none is chosen.
     output_retry: Option<Instant>,
+    /// The open output has sent a frame, so it shows as connected.
+    sent_one: bool,
+    /// The output was let go of as the app ends (`Lights::release`): it is
+    /// not opened again until `Lights::reopen`.
+    released: bool,
     messages: Vec<MessageOut>,
     shared: Arc<Mutex<Shared>>,
     openers: Openers,
@@ -189,12 +225,27 @@ struct Thread {
 }
 
 impl Thread {
-    fn run(mut self, controls: Receiver<Control>, clock: impl Fn() -> u64) {
+    fn run(mut self, controls: Receiver<Message>, clock: impl Fn() -> u64) {
         self.output_retry = Some(Instant::now());
         let mut next_frame = Instant::now();
         loop {
             match controls.recv_timeout(next_frame.saturating_duration_since(Instant::now())) {
-                Ok(control) => self.take(control, clock()),
+                Ok(Message::Control(control)) => self.take(control, clock()),
+                Ok(Message::Release(done)) => {
+                    self.let_go();
+                    self.released = true;
+                    self.output_retry = None;
+                    // No frame goes out until `reopen`, whose output shows
+                    // as connected again once one did.
+                    self.update(|s| s.output = OutputStatus::Off);
+                    let _ = done.send(());
+                }
+                Ok(Message::Reopen) => {
+                    if self.released {
+                        self.released = false;
+                        self.output_retry = Some(Instant::now());
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     self.let_go();
@@ -255,14 +306,18 @@ impl Thread {
     }
 
     fn frame(&mut self, at: Instant, now: u64) {
-        if self.output.is_none() && self.output_retry.is_some_and(|retry| at >= retry) {
+        if self.output.is_none() && !self.released && self.output_retry.is_some_and(|retry| at >= retry) {
             match (self.openers.output)(&self.desk.setup().output) {
                 Ok(output) => {
-                    let status = output.as_ref().map_or(OutputStatus::Off, |o| OutputStatus::Connected { name: o.name() });
+                    // An output is connected once a frame went out
+                    // (`sent_one`): a network output opens without a network.
+                    if output.is_none() {
+                        self.update(|s| s.output = OutputStatus::Off);
+                    }
                     self.warming_up = output.as_ref().map_or(0, |o| o.warm_up_frames());
                     self.output = output;
                     self.output_retry = None;
-                    self.update(|s| s.output = status);
+                    self.sent_one = false;
                 }
                 Err(error) => {
                     self.output_retry = Some(at + RETRY_AFTER);
@@ -271,14 +326,19 @@ impl Thread {
             }
         }
         // The status and the universe first, so that a frame sent is one the
-        // Director can already read.
+        // Director can already read. The first frame of an output just
+        // opened tells its look with whether it went out, in one change.
         let universe = self.desk.frame(now);
         let (look, hold, blackout) = (self.desk.look(), self.desk.held(), self.desk.is_blacked_out());
-        self.update(|s| {
+        let shown = move |s: &mut LightsStatus| {
             s.look = look;
             s.hold = hold;
             s.blackout = blackout;
-        });
+        };
+        let first = self.output.is_some() && !self.sent_one;
+        if !first {
+            self.update(shown);
+        }
         self.shared.lock().unwrap().universe = universe.clone();
         let sent = if self.warming_up > 0 {
             self.warming_up -= 1;
@@ -286,10 +346,24 @@ impl Thread {
         } else {
             universe
         };
-        if let Some(Err(error)) = self.output.as_mut().map(|output| output.send(&sent)) {
-            self.output = None;
-            self.output_retry = Some(at + RETRY_AFTER);
-            self.update(|s| s.output = OutputStatus::Lost { error });
+        match self.output.as_mut().map(|output| output.send(&sent)) {
+            Some(Err(error)) => {
+                self.output = None;
+                self.output_retry = Some(at + RETRY_AFTER);
+                self.update(|s| {
+                    shown(s);
+                    s.output = OutputStatus::Lost { error };
+                });
+            }
+            Some(Ok(())) if first => {
+                self.sent_one = true;
+                let name = self.output.as_ref().map(|output| output.name()).unwrap_or_default();
+                self.update(|s| {
+                    shown(s);
+                    s.output = OutputStatus::Connected { name };
+                });
+            }
+            _ => {}
         }
     }
 
@@ -440,6 +514,111 @@ mod tests {
         wait_until(|| matches!(lights.status().output, OutputStatus::Off));
         let sent = sent.lock().unwrap().clone();
         assert_eq!(sent[sent.len() - 3..], [77, 255, 255]);
+    }
+
+    /// Openers of `Warming` outputs keeping their frames in `sent`, and no messages.
+    fn warming_openers(sent: &Arc<Mutex<Vec<u8>>>) -> Openers {
+        Openers {
+            output: Box::new({
+                let sent = sent.clone();
+                move |choice: &OutputChoice| Ok((*choice != OutputChoice::None).then(|| Box::new(Warming(sent.clone())) as Box<dyn DmxOutput>))
+            }),
+            signals: Box::new(|_| Err(OutputError::SendFailed { detail: "none".into() })),
+        }
+    }
+
+    #[test]
+    fn a_release_lets_go_of_the_output_with_the_dark_frames_it_asks_for_and_sends_no_more() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        // A dimmer that is dark at 255.
+        let mut inverted = setup();
+        inverted.messages = MessageSetup::default();
+        inverted.fixtures[0].channels = vec![Channel::DimmerRange { dark: 255, bright: 0 }];
+        for look in &mut inverted.looks {
+            look.fade_ms = 0;
+        }
+        let lights = Lights::start(inverted, Held::default(), || 0, warming_openers(&sent), |_: &LightsStatus| {});
+        lights.send(Control::Stage(Stage::QuestionReady));
+        wait_until(|| sent.lock().unwrap().contains(&77));
+        // The app quits, or an update is installed.
+        assert!(lights.release(Duration::from_secs(2)), "released in time");
+        let released = sent.lock().unwrap().clone();
+        assert_eq!(released[released.len() - 3..], [77, 255, 255]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(*sent.lock().unwrap(), released, "no frame after the release");
+        // An update that failed to install: the lights come back, warming up first.
+        lights.reopen();
+        wait_until(|| sent.lock().unwrap()[released.len()..].contains(&77));
+        assert_eq!(sent.lock().unwrap()[released.len()..released.len() + 2], [255, 255]);
+    }
+
+    #[test]
+    fn a_released_output_shows_as_off_until_it_is_reopened_and_sends_a_frame() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let lights = Lights::start(setup(), Held::default(), || 0, warming_openers(&sent), |_: &LightsStatus| {});
+        wait_until(|| matches!(lights.status().output, OutputStatus::Connected { .. }));
+        assert!(lights.release(Duration::from_secs(2)), "released in time");
+        assert_eq!(lights.status().output, OutputStatus::Off, "no frame goes out, so it is not connected");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(lights.status().output, OutputStatus::Off);
+        // An update that failed to install: the output opens again.
+        lights.reopen();
+        wait_until(|| matches!(lights.status().output, OutputStatus::Connected { .. }));
+    }
+
+    #[test]
+    fn a_release_of_lights_without_an_output_answers_at_once() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let lights = Lights::start(LightsSetup::default(), Held::default(), || 0, warming_openers(&sent), |_: &LightsStatus| {});
+        assert!(lights.release(Duration::from_secs(2)));
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    /// An output that opens but whose every frame fails, as a network
+    /// output with no network.
+    struct Unsent;
+
+    impl DmxOutput for Unsent {
+        fn name(&self) -> String {
+            "unsent".into()
+        }
+
+        fn frame_every(&self) -> Duration {
+            Duration::from_millis(5)
+        }
+
+        fn send(&mut self, _universe: &Universe) -> Result<(), OutputError> {
+            Err(OutputError::SendFailed { detail: "network is unreachable".into() })
+        }
+    }
+
+    #[test]
+    fn an_output_that_never_sent_a_frame_is_not_reported_connected() {
+        let opened = Arc::new(Mutex::new(0));
+        let openers = Openers {
+            output: Box::new({
+                let opened = opened.clone();
+                move |_| {
+                    *opened.lock().unwrap() += 1;
+                    Ok(Some(Box::new(Unsent) as Box<dyn DmxOutput>))
+                }
+            }),
+            signals: Box::new(|_| Err(OutputError::NotFound)),
+        };
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let mut setup = setup();
+        setup.messages = MessageSetup::default();
+        let lights = Lights::start(setup, Held::default(), || 0, openers, {
+            let statuses = statuses.clone();
+            move |status: &LightsStatus| statuses.lock().unwrap().push(status.output.clone())
+        });
+        // Opened, failed, and opened again a second later.
+        wait_until(|| *opened.lock().unwrap() >= 2);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(matches!(lights.status().output, OutputStatus::Lost { .. }));
+        let statuses = statuses.lock().unwrap();
+        assert!(statuses.iter().all(|s| matches!(s, OutputStatus::Lost { .. })), "{statuses:?}");
+        assert!(!statuses.is_empty());
     }
 
     #[test]

@@ -104,7 +104,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let request = |text: &str, file: &str| {
-            let line = Line { title: String::new(), question: text.into(), answers: vec![], correct: false, language: quiz_core::QuizLanguage::Cs, voice: 0, speed: 100 };
+            let line = Line { title: String::new(), question: text.into(), answers: vec![], correct: false, right: vec![], language: quiz_core::QuizLanguage::Cs, voice: 0, speed: 100 };
             serde_json::to_string(&Request { line, out: dir.join(file) }).unwrap()
         };
         let input = [request("ahoj", "a.wav"), "not json".into(), request("fail", "b.wav"), request("svete", "c.wav")].join("\n");

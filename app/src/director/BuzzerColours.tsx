@@ -9,6 +9,7 @@ import { colourClashText, errorNotice, lightText, type Notice } from "../message
 import { NoticeBox } from "../notice";
 import { sameColor } from "../theme/color";
 import type { Light, ReceiverInfo, Rgb } from "../types";
+import { createColourPicks } from "./colour-picks";
 
 /** The lights in the order a question shows them. */
 const LIGHTS: readonly Light[] = ["ready", "answered", "waiting", "first", "locked", "correct", "wrong", "off"];
@@ -51,12 +52,28 @@ export function BuzzerColours({ info, reload }: { info: ReceiverInfo; reload: ()
   const run = useRun();
   // Why the last colour chosen was refused, shown in its light's row.
   const [error, setError] = useState<{ light: Light; notice: Notice } | null>(null);
+  // The backend keeps the whole set: picks go one after another, each on top of those taken before it.
+  const [picks] = useState(() => createColourPicks(api.receiverSetColours));
   const reset = () =>
-    run(confirmAction(t, t("buzzerColoursResetConfirm"), t("buzzerColoursReset")).then((yes) => (yes ? api.receiverResetColours().then(() => setError(null)).finally(reload) : undefined)));
+    run(
+      confirmAction(t, t("buzzerColoursResetConfirm"), t("buzzerColoursReset")).then((yes) =>
+        yes
+          ? picks
+              // Picks made before the window loads the colours again start from the defaults now held.
+              .replace(() =>
+                api
+                  .receiverResetColours()
+                  .then(api.receiverInfo)
+                  .then((now) => now.colours),
+              )
+              .then(() => setError(null))
+              .finally(reload)
+          : undefined,
+      ),
+    );
   const choose = (light: Light, colour: Rgb) => {
-    if (sameColor(colour, info.colours[light])) return;
-    api
-      .receiverSetColours({ ...info.colours, [light]: colour })
+    picks
+      .pick(info.colours, light, colour)
       .then(
         () => setError(null),
         (e: unknown) => setError({ light, notice: errorNotice(t, e) }),

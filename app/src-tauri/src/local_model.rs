@@ -1020,7 +1020,7 @@ mod tests {
     fn live_model_writes_questions_about_what_a_recording_says() {
         let (Ok(name), Some(heard_root), Some(voice_root)) = (std::env::var("BUZZDOME_LIVE_MODEL"), std::env::var_os("LISTENER_MODEL_ROOT"), std::env::var_os("VOICE_MODEL_ROOT")) else { return };
         let say = |text: &str| -> Vec<f32> {
-            let line = voice::Line { title: String::new(), question: text.into(), answers: vec![], correct: false, language: QuizLanguage::Cs, voice: 1, speed: quiz_core::DEFAULT_VOICE_SPEED };
+            let line = voice::Line { title: String::new(), question: text.into(), answers: vec![], correct: false, right: vec![], language: QuizLanguage::Cs, voice: 1, speed: quiz_core::DEFAULT_VOICE_SPEED };
             let clip = voice::engine::Engine::load(std::path::Path::new(&voice_root)).unwrap().render(&line).unwrap();
             voice::listen::resampled(&clip.samples, clip.rate)
         };

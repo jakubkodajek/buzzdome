@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { MAX_LAYOUT_ITEMS } from "../bindings/Constants";
 import { bandLimit, footBand, placedObjects } from "../host/layout";
 import type { LayoutItem, QuestionSlide, Slide } from "../types";
-import { hasElement } from "./elements";
+import { hasElement, type ElementId } from "./elements";
 import {
   addObject,
   arrangeTarget,
+  boxElementOf,
   changeTextBox,
   clearSpot,
   followItem,
@@ -16,6 +17,7 @@ import {
   placeTarget,
   removeObject,
   roomForObject,
+  sameLayout,
   setLayoutPicture,
   targetOf,
   withLayout,
@@ -176,6 +178,44 @@ describe("the selected object of a layout, as the layout changes", () => {
     expect(followItem([a, c], [a], 1)).toBeNull();
     // Another text box now at its place is not it.
     expect(followItem([a, c], [c], 0)).toBeNull();
+  });
+});
+
+describe("an object dragged on the canvas while its slide changes", () => {
+  const laidOut = placeTarget(question, { part: "media" }, { x: 1200, y: 300, w: 600, h: 400 }, drawn);
+  const boxes = addObject(addObject(laidOut, { kind: "text", text: "A" }, NEW_TEXT_BOX, drawn)!.slide, { kind: "text", text: "B" }, NEW_TEXT_BOX, drawn)!.slide;
+
+  it("is let go when its slide or the slide's layout is no longer the one pressed", () => {
+    expect(sameLayout(boxes, boxes)).toBe(true);
+    // Its text typed or changed by the AI: the objects are where they were.
+    expect(sameLayout(boxes, { ...boxes, text: "Nové" } as Slide)).toBe(true);
+    expect(sameLayout(question, { ...question, text: "Nové" })).toBe(true);
+    // A text box's colour or text set in the panel as the press takes the focus from its field.
+    const restyled = { ...boxes, layout: boxes.layout?.map((item) => (item.kind === "text" ? { ...item, text: "Jiný", style: { color: "#FF0000" } } : item)) } as Slide;
+    expect(sameLayout(boxes, restyled)).toBe(true);
+    // Two objects swapped in their order, or one of them moved.
+    const swapped = { ...boxes, layout: boxes.layout && [...boxes.layout].reverse() } as Slide;
+    expect(sameLayout(boxes, swapped)).toBe(false);
+    expect(sameLayout(boxes, { ...boxes, layout: boxes.layout?.map((item, i) => (i === 4 ? { ...item, x: item.x + 10 } : item)) } as Slide)).toBe(false);
+    // A text box deleted, another slide shown, the layout undone.
+    expect(sameLayout(boxes, removeObject(boxes, 4))).toBe(false);
+    expect(sameLayout(boxes, { ...boxes, id: "other" })).toBe(false);
+    expect(sameLayout(laidOut, question)).toBe(false);
+  });
+
+  it("never places a part's frame for an object of the layout's own at its place", () => {
+    const frame = { x: 10, y: 20, w: 300, h: 200 };
+    // Item 0 of the layout is the clock's bar, a part.
+    expect(placeTarget(boxes, { item: 0 }, frame)).toBe(boxes);
+    expect(placeTarget(boxes, { item: 9 }, frame)).toBe(boxes);
+    expect(frameOfTarget(placeTarget(boxes, { item: 5 }, frame), { item: 5 })).toEqual(frame);
+  });
+});
+
+describe("the box a selected part is fitted in", () => {
+  it("is the answers' box for any answer, the part itself else", () => {
+    const freeQuestion = placeTarget(question, { part: "answers" }, drawn.answers, drawn);
+    expect(["answer-0", "answer-2", "question", "item-3"].map((element) => boxElementOf(freeQuestion, element as ElementId))).toEqual(["answer-0", "answer-0", "question", "item-3"]);
   });
 });
 

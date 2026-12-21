@@ -28,6 +28,9 @@ use ts_rs::TS;
 pub const LIGHTS_FILE: &str = "lights.json";
 /// Where the blackout and the held look are kept (`Live`), in the app's data folder.
 pub const LIVE_FILE: &str = "lights-live.json";
+/// The longest the app waits, as it ends, for the lights to let go of their
+/// output (`release`): a few frames at the slowest output's rate.
+const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 /// Tells the Director the lights' status (`LightsStatus`).
 const STATUS_EVENT: &str = "lights-status";
 
@@ -414,6 +417,27 @@ pub fn follow(app: &AppHandle, game: Option<&Game>, journaled: bool, effects: &[
 pub fn show_begins(app: &AppHandle, resumed: bool) {
     if let Some(lights) = app.try_state::<StageLights>() {
         lights.show_begins(resumed);
+    }
+}
+
+/// Lets go of the lights' output as the app ends: it quits, or installs an
+/// update, which ends it. Each output does what it asks for at its release
+/// (a SoundSwitch interface goes dark; the others hold their last frame),
+/// as `docs/design.md` 7.5 has it on close. Waits for that at most
+/// `RELEASE_WAIT`, so a stuck interface does not keep the app from ending.
+pub fn release(app: &AppHandle) {
+    if let Some(lights) = app.try_state::<StageLights>() {
+        if !lights.lights.release(RELEASE_WAIT) {
+            app_log::note("the stage lights were not let go of in time");
+        }
+    }
+}
+
+/// Opens the lights' output again after `release`, when the app did not end
+/// after all: an update that did not install.
+pub fn reopen(app: &AppHandle) {
+    if let Some(lights) = app.try_state::<StageLights>() {
+        lights.lights.reopen();
     }
 }
 

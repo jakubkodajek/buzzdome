@@ -70,7 +70,11 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Only what main's checks passed on goes out (build.yml runs them on every push).
+      # Only what main's checks passed on goes out (build.yml runs them on every push): the
+      # Rust and UI checks, the Windows tests, and the E2E tests of the real app on Linux and
+      # on Windows (e2e.yml, called by build.yml's job "e2e"). A flaky E2E run is answered with
+      # "Re-run failed jobs" in its Build run before the tag; the test installers of build.yml
+      # do not wait for E2E.
       - name: Refuse a commit main's checks did not pass
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,10 +85,10 @@ jobs:
             echo "::error::$TAG is not on main. Tag a commit of main."
             exit 1
           fi
-          for check in check windows-tests; do
+          for check in check windows-tests "e2e / linux" "e2e / windows"; do
             passed=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs" -f check_name="$check" -X GET \
-              --jq '[.check_runs[] | select(.conclusion == "success")] | length')
-            if [ "$passed" = 0 ]; then
+              --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')
+            if ! [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
               echo "::error::The check \"$check\" has not passed on $GITHUB_SHA. Once it has, re-run this workflow."
               exit 1
             fi

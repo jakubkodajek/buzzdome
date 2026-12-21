@@ -1,4 +1,4 @@
-# How each text of the shared read-aloud corpus is read: kind (cs, en; csL, enL for a question and its answers, separated by ";;", read part by part, separated by " | "), text, reading. Regenerate with SNAPSHOT_WRITE=1 cargo test -p voice --test corpus_snapshot and review the diff.
+# How each text of the shared read-aloud corpus is read: kind (cs, en; csL, enL for a question and its answers, separated by ";;", read part by part, separated by " | "; csR, enR for the line that says which of them was right, each right answer marked with a "*" before it), text, reading. Regenerate with SNAPSHOT_WRITE=1 cargo test -p voice --test corpus_snapshot and review the diff.
 cs	Kolik je 0?	Kolik je nula?
 cs	Má 1 000 000 obyvatel.	Má milion obyvatel.
 cs	Má 1.000.000 obyvatel.	Má milion obyvatel.
@@ -155,7 +155,7 @@ cs	Skóre 3:1.	Skóre tři jedna.
 cs	Vyhráli 3 : 1.	Vyhráli tři : jedna.
 cs	Skóre 10:9.	Skóre deset devět.
 cs	Poměr 16:9.	Poměr šestnáct:devět.
-cs	Měřítko 1:50 000.	Měřítko jedna padesát nula nula nula.
+cs	Měřítko 1:50 000.	Měřítko jedna:padesát tisíc.
 cs	Vyhráli 2:0 a pak 0:3.	Vyhráli dva nula a pak nula tři.
 cs	Od 8:00 do 16:30.	Od osmi hodin do šestnáct třicet.
 cs	8–16 h.	osm až šestnáct hodin.
@@ -508,7 +508,7 @@ en	AC/DC and U2 and R.E.M.	AC/DC and U2 and R.E.M.
 cs	Web www.seznam.cz a https://www.google.com/search?q=test.	Web www.seznam.cz a https://www.google.com/search?q=test.
 cs	E-mail jan.novak@seznam.cz.	E-mail jan.novak@seznam.cz.
 cs	Hashtag #quiz a #1 a @jakub.	Hashtag #quiz a číslo jedna a @jakub.
-cs	Telefon +420 123 456 789.	Telefon plus čtyři sta dvacet miliard sto dvacet tři milionů čtyři sta padesát šest tisíc sedm set osmdesát devět.
+cs	Telefon +420 123 456 789.	Telefon plus čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět.
 cs	Telefon 123 456 789.	Telefon sto dvacet tři milionů čtyři sta padesát šest tisíc sedm set osmdesát devět.
 cs	Telefon 602123456.	Telefon šest set dva milionů sto dvacet tři tisíc čtyři sta padesát šest.
 cs	ISBN 978-80-7203-123-4.	ISBN devět set sedmdesát osm-osmdesát-sedm tisíc dvě stě tři-sto dvacet tři-čtyři.
@@ -624,7 +624,7 @@ en	18+	eighteen plus
 en	A → B	A → B
 en	___ is the capital.	___ is the capital.
 en	Bonus (+5 points)	Bonus (+five points)
-en	+5 °C	+five degrees Celsius
+en	+5 °C	plus five degrees Celsius
 csL	Která je správně?;;A) Praha;;B) Brno;;C) Ostrava;;D) Plzeň	Která je správně? | Á. | Praha. | Bé. | Brno. | Cé. | Ostrava. | Dé. | Plzeň.
 csL	Která je správně?;;a) Praha;;b) Brno	Která je správně? | Á. | Praha. | Bé. | Brno.
 csL	Která je správně?;;A. Praha;;B. Brno	Která je správně? | Á. | Praha. | Bé. | Brno.
@@ -636,7 +636,7 @@ csL	Kolik?;;1.;;2.;;3.;;4.	Kolik? | Á. | jedna. | Bé. | dva. | Cé. | tři. | 
 csL	Kdy?;;1945;;1939–1945;;1918;;-5	Kdy? | Á. | tisíc devět set čtyřicet pět. | Bé. | tisíc devět set třicet devět až tisíc devět set čtyřicet pět. | Cé. | tisíc devět set osmnáct. | Dé. | minus pět.
 csL	Kolik?;;5 %;;10 %;;1,5;;½	Kolik? | Á. | pět procent. | Bé. | deset procent. | Cé. | jedna celá pět. | Dé. | půl.
 csL	Kolik?;;A;;B;;C;;D	Kolik? | Á. | á. | Bé. | bé. | Cé. | cé. | Dé. | dé.
-csL	Kolik?;;I;;V;;X;;IV	Kolik? | Á. | í. | Bé. | vé. | Cé. | iks. | Dé. | IV.
+csL	Kolik?;;I;;V;;X;;IV	Kolik? | Á. | I. | Bé. | V. | Cé. | X. | Dé. | IV.
 csL	Kolik?;;Ano;;Ne	Kolik? | Á. | Ano. | Bé. | Ne.
 csL	Kolik?;;-;;?;;...;;😀	Kolik?
 csL	   ;;x	Á. | iks.
@@ -647,7 +647,7 @@ csL	Kdo to je,;;Karel IV.;;Jan Hus;;T. G. Masaryk;;Václav Havel	Kdo to je. | Á
 csL	Kolik?;;3:1;;2:0;;14:30;;5 km	Kolik? | Á. | tři:jedna. | Bé. | dva:nula. | Cé. | čtrnáct třicet. | Dé. | pět kilometrů.
 csL	Jaký?;;USA;;NATO;;EU;;ČR	Jaký? | Á. | ú es á. | Bé. | NATO. | Cé. | é ú. | Dé. | čé er.
 csL	Jaký?;;CD;;DVD;;MC;;LP	Jaký? | Á. | cé dé. | Bé. | dé vé dé. | Cé. | em cé. | Dé. | el pé.
-csL	Který král?;;Karel IV;;Václav IV;;Jiří V;;Ludvík XIV	Který král? | Á. | Karel čtvrtý. | Bé. | Václav čtvrtý. | Cé. | Jiří vé. | Dé. | Ludvík čtrnáctý.
+csL	Který král?;;Karel IV;;Václav IV;;Jiří V;;Ludvík XIV	Který král? | Á. | Karel čtvrtý. | Bé. | Václav čtvrtý. | Cé. | Jiří pátý. | Dé. | Ludvík čtrnáctý.
 csL	Jaký?;;XL;;XXL;;M;;L	Jaký? | Á. | iks el. | Bé. | iks iks el. | Cé. | em. | Dé. | el.
 csL	Co?;;Praha.;;Brno!;;Ostrava?;;Plzeň,	Co? | Á. | Praha. | Bé. | Brno! | Cé. | Ostrava? | Dé. | Plzeň.
 csL	Co?;;"Praha";;„Brno“;;(Ostrava);;[Plzeň]	Co? | Á. | "Praha". | Bé. | „Brno“. | Cé. | (Ostrava). | Dé. | [Plzeň].
@@ -1014,7 +1014,7 @@ cs	10 až 15 %	deset až patnáct procent
 cs	10–15 %	deset až patnáct procent
 cs	10 - 15 %	deset až patnáct procent
 cs	−10 až +10	minus deset až plus deset
-cs	+420	+čtyři sta dvacet
+cs	+420	plus čtyři sta dvacet
 cs	#5	číslo pět
 cs	§ 5 odst. 2 písm. a)	paragraf pět odst. dva písm. a)
 cs	čl. 5	čl. pět
@@ -1599,8 +1599,8 @@ cs	Kolik s sebou vzal?	Kolik s sebou vzal?
 cs	Kolik v té době stál chleba?	Kolik v té době stál chleba?
 cs	Kolik h trvá let?	Kolik hodin trvá let?
 cs	Kolik t váží slon?	Kolik tun váží slon?
-cs	Kolik V má zásuvka?	Kolik vé má zásuvka?
-cs	Kolik A teče?	Kolik á teče?
+cs	Kolik V má zásuvka?	Kolik voltů má zásuvka?
+cs	Kolik A teče?	Kolik ampérů teče?
 cs	Kolik W má žárovka?	Kolik wattů má žárovka?
 cs	Kolik l piva vypije Čech?	Kolik litrů piva vypije Čech?
 cs	Kolik let je mu?	Kolik let je mu?
@@ -2623,7 +2623,7 @@ cs	C++ a C#.	C++ a C#.
 cs	Tónina Fis dur a c moll.	Tónina Fis dur a cé moll.
 cs	AT&T a M&M's.	AT&T a M&M's.
 cs	#1 a #5.	číslo jedna a číslo pět.
-cs	Tel. +420 123 456 789.	Tel. plus čtyři sta dvacet miliard sto dvacet tři milionů čtyři sta padesát šest tisíc sedm set osmdesát devět.
+cs	Tel. +420 123 456 789.	Tel. plus čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět.
 en	Henry V and Henry VIII.	Henry the fifth and Henry the eighth.
 en	Pope John Paul II and Pope Pius XII.	Pope John Paul the second and Pope Pius the twelfth.
 en	Louis XIV, the Sun King.	Louis the fourteenth, the Sun King.
@@ -2823,7 +2823,7 @@ csL	Která samohláska?;;a;;i;;o;;u	Která samohláska? | Á. | a. | Bé. | i. |
 csL	Která spojka?;;a;;i;;ale;;nebo	Která spojka? | Á. | a. | Bé. | i. | Cé. | ale. | Dé. | nebo.
 csL	Která římská číslice je 50?;;I;;V;;X;;L	Která římská číslice je padesát? | Á. | í. | Bé. | vé. | Cé. | iks. | Dé. | el.
 csL	Která římská číslice je 100?;;C;;D;;M;;L	Která římská číslice je sto? | Á. | cé. | Bé. | dé. | Cé. | em. | Dé. | el.
-csL	Kolikátý?;;I.;;II.;;III.;;IV.	Kolikátý? | Á. | í. | Bé. | II. | Cé. | III. | Dé. | IV.
+csL	Kolikátý?;;I.;;II.;;III.;;IV.	Kolikátý? | Á. | I. | Bé. | II. | Cé. | III. | Dé. | IV.
 csL	V kolik?;;v 5:00;;v 6:00;;ve 12:00;;ve 2:00	V kolik? | Á. | v pět hodin. | Bé. | v šest hodin. | Cé. | ve dvanáct hodin. | Dé. | ve dvě hodiny.
 csL	Kolik procent?;;1 %;;2 %;;5 %;;10 %	Kolik procent? | Á. | jedno procento. | Bé. | dvě procenta. | Cé. | pět procent. | Dé. | deset procent.
 csL	Kolik?;;1/2;;1/3;;1/4;;3/4	Kolik? | Á. | půl. | Bé. | jedna třetina. | Cé. | jedna čtvrtina. | Dé. | tři čtvrtiny.
@@ -2854,7 +2854,7 @@ csL	Kdy?;;v 18. století;;v 19. století;;ve 20. století;;ve 21. století	Kdy? 
 csL	Kdy?;;Ve 2. světové válce;;V 1. světové válce	Kdy? | Á. | Ve druhé světové válce. | Bé. | V první světové válce.
 csL	Kdo?;;A. C. Doyle;;A. Christie;;E. A. Poe;;S. King	Kdo? | Á. | á cé Doyle. | Bé. | á Christie. | Cé. | é á Poe. | Dé. | es King.
 csL	Která bakterie?;;A. thaliana;;B. subtilis;;C. elegans;;E. coli	Která bakterie? | Á. | á thaliana. | Bé. | bé subtilis. | Cé. | cé elegans. | Dé. | é coli.
-csL	Která firma?;;A. s.;;S. r. o.;;K. s.;;V. o. s.	Která firma? | Á. | á s. | Bé. | es r. o. | Cé. | ká s. | Dé. | páté o. s.
+csL	Která firma?;;A. s.;;S. r. o.;;K. s.;;V. o. s.	Která firma? | Á. | á s. | Bé. | es r. o. | Cé. | ká s. | Dé. | vé o. s.
 csL	Co?;;C. a k. armáda;;C. k. armáda	Co? | Á. | stá a k. armáda. | Bé. | Císařsko-královská armáda.
 csL	Kolik?;;A. 1. místo;;B. 2. místo;;C. 3. místo	Kolik? | Á. | první místo. | Bé. | druhé místo. | Cé. | třetí místo.
 csL	Kolik?;;A. 2 body;;B. 1 bod;;C. 5 bodů	Kolik? | Á. | dva body. | Bé. | jeden bod. | Cé. | pět bodů.
@@ -3074,8 +3074,8 @@ cs	Poměr stran obrazu 16:9 nahradil formát 4:3.	Poměr stran obrazu šestnáct
 cs	Jaký poměr stran má kinofilm: 3:2, nebo 4:3?	Jaký poměr stran má kinofilm: tři:dva, nebo čtyři:tři?
 cs	Zápas se vysílal ve formátu 16:9.	Zápas se vysílal ve formátu šestnáct:devět.
 cs	V poměru 3:2 se míchá písek a cement.	V poměru tři:dva se míchá písek a cement.
-cs	Mapa v měřítku 1:50 000 je turistická.	Mapa v měřítku jedna padesát nula nula nula je turistická.
-cs	Měřítko 1:25 000 znamená, že 1 cm je 250 m.	Měřítko jedna dvacet pět nula nula nula znamená, že jeden centimetr je dvě stě padesát metrů.
+cs	Mapa v měřítku 1:50 000 je turistická.	Mapa v měřítku jedna:padesát tisíc je turistická.
+cs	Měřítko 1:25 000 znamená, že 1 cm je 250 m.	Měřítko jedna:dvacet pět tisíc znamená, že jeden centimetr je dvě stě padesát metrů.
 cs	Model auta v měřítku 1:43.	Model auta v měřítku jedna čtyřicet tři.
 cs	Šance na výhru je 1:1000.	Šance na výhru je jedna:tisíc.
 cs	Kurz na vítězství byl 5:1.	Kurz na vítězství byl pět:jedna.
@@ -3131,7 +3131,7 @@ en	Most TVs use a 16:9 aspect ratio.	Most TVs use a sixteen:nine aspect ratio.
 en	A 4:3 picture was standard before 16:9.	A four:three picture was standard before sixteen:nine.
 en	The odds were 3:1 against.	The odds were three:one against.
 en	Mix sand and cement in a ratio of 3:2.	Mix sand and cement in a ratio of three:two.
-en	The map scale is 1:50 000.	The map scale is one fifty zero zero zero.
+en	The map scale is 1:50 000.	The map scale is one:fifty thousand.
 en	The drummer beat in 4:4 time.	The drummer beat in four:four time.
 en	The final 10-15 minutes decided it.	The final ten to fifteen minutes decided it.
 en	She won 3-4 Oscars, depending on how you count.	She won three to four Oscars, depending on how you count.
@@ -4646,7 +4646,7 @@ cs	PŘ. N. L.	Před naším letopočtem.
 cs	500 PŘ. N. L.	pět set před naším letopočtem.
 cs	ROKU 44 PŘ. N. L.	ROKU čtyřicet čtyři před naším letopočtem.
 cs	ŘÍMSKÁ ŘÍŠE V 1. STOL. N. L.	Římská říše v prvním století n. L.
-cs	MĚŘÍTKO 1:50 000	Měřítko jedna padesát nula nula nula
+cs	MĚŘÍTKO 1:50 000	Měřítko jedna:padesát tisíc
 cs	POMĚR 16:9	Poměr šestnáct:devět
 cs	IPHONE 15 PRO	Iphone patnáct pro
 cs	SAMSUNG GALAXY S24	Samsung galaxy es dvacet čtyři
@@ -8561,3 +8561,51 @@ en	On stage at 8.30 Miles Davis tribute.	On stage at eight point three zero Mile
 en	Screening at 9.15 Point Break.	Screening at nine point one five Point Break.
 en	We leave at 5.30 minutes after the bell.	We leave at five point three zero minutes after the bell.
 en	Round two is at 8.15 second floor bar.	Round two is at eight point one five second floor bar.
+csL	V kolik začíná koncert?;;19.30;;20.15;;21.00	V kolik začíná koncert? | Á. | devatenáct třicet. | Bé. | dvacet patnáct. | Cé. | dvacet jedna nula nula.
+csR	V kolik začíná koncert?;;19.30;;*20.15;;21.00	Správná odpověď je za Bé. | dvacet patnáct.
+csL	Kdy je otevřeno?;;10.00 - 18.00;;9.00 - 17.00	Kdy je otevřeno? | Á. | deset hodin až osmnáct hodin. | Bé. | devět hodin až sedmnáct hodin.
+csR	Kdy je otevřeno?;;*10.00 - 18.00;;9.00 - 17.00	Správná odpověď je za Á. | deset hodin až osmnáct hodin.
+csL	Kde?;;A. Praha;;B. Brno;;C. Ostrava	Kde? | Á. | Praha. | Bé. | Brno. | Cé. | Ostrava.
+csR	Kde?;;A. Praha;;*B. Brno;;C. Ostrava	Správná odpověď je za Bé. | Brno.
+csL	Která?;;Série M;;Série X;;Série Z	Která? | Á. | Série em. | Bé. | Série iks. | Cé. | Série zet.
+csR	Která?;;Série M;;*Série X;;Série Z	Správná odpověď je za Bé. | Série iks.
+csR	Kde?;;*Praha;;Brno;;*Ostrava	Správné odpovědi jsou: | Á. | Praha. | Cé. | Ostrava.
+enR	Where?;;A. Paris;;*B. Rome;;C. Oslo	The right answer is B. | Rome.
+enR	Which?;;Plan M;;*Plan X;;Plan Z	The right answer is B. | Plan X.
+enR	When does the shop open?;;8.30;;*9.15;;10.00	The right answer is B. | nine point one five.
+cs	Kolik je 1 234 567 + 2 345 678?	Kolik je milion dvě stě třicet čtyři tisíc pět set šedesát sedm plus dva miliony tři sta čtyřicet pět tisíc šest set sedmdesát osm?
+cs	Kolik je 3 + 2 345 678?	Kolik je tři plus dva miliony tři sta čtyřicet pět tisíc šest set sedmdesát osm?
+cs	Kolik je 1 234 567+2 345 678?	Kolik je milion dvě stě třicet čtyři tisíc pět set šedesát sedm plus dva miliony tři sta čtyřicet pět tisíc šest set sedmdesát osm?
+cs	Volejte (+420 123 456 789).	Volejte (+čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět).
+cs	Kolik A dostal Petr?	Kolik ampérů dostal Petr?
+cs	Kolik V roce?	Kolik voltů roce?
+cs	Tel.:+420 123 456 789	Tel.:+čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět
+cs	Tel./fax:+420 123 456 789	Tel./fax:+čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět
+cs	Volejte „+420 123 456 789“.	Volejte „+čtyři sta dvacet sto dvacet tři čtyři sta padesát šest sedm set osmdesát devět“.
+cs	Rozdíl je +1 234 567.	Rozdíl je plus milion dvě stě třicet čtyři tisíc pět set šedesát sedm.
+cs	Hodnota +1 234 567 se zapíše.	Hodnota plus milion dvě stě třicet čtyři tisíc pět set šedesát sedm se zapíše.
+cs	Zavolejte +420 777 123 456.	Zavolejte plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Číslo: +420 777 123 456	Číslo: plus čtyři sta dvacet miliard sedm set sedmdesát sedm milionů sto dvacet tři tisíc čtyři sta padesát šest
+cs	Fax +420 777 123 456.	Fax plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Kolik A. Dvořák napsal symfonií?	Kolik á Dvořák napsal symfonií?
+cs	Kolik A, B a C?	Kolik á, bé a cé?
+cs	Kolik A. B. C. je tam?	Kolik á bé cé je tam?
+cs	Kolik A!	Kolik ampérů!
+cs	Kolik V ?	Kolik voltů ?
+cs	Kolik V, když je odpor 10 Ω a proud 2 A?	Kolik voltů, když je odpor deset Ω a proud dva A?
+cs	Kolik V: 230, nebo 400?	Kolik voltů: dvě stě třicet, nebo čtyři sta?
+cs	Kolik V (voltů) má baterie?	Kolik voltů (voltů) má baterie?
+cs	Kolik V – 12, nebo 24?	Kolik voltů – dvanáct, nebo dvacet čtyři?
+cs	Kolik V…?	Kolik voltů…?
+cs	Kolik V.	Kolik voltů.
+cs	Kolik V. Havel napsal her?	Kolik voltů. Havel napsal her?
+cs	Volejte na +420 777 123 456.	Volejte na plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Zavolejte na +420 777 123 456.	Zavolejte na plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Tel. +420 777 123 456, +420 602 111 222	Tel. plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest, plus čtyři sta dvacet šest set dva sto jedenáct dvě stě dvacet dva
+cs	Tel. +420 777 123 456 nebo +420 602 111 222.	Tel. plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest nebo plus čtyři sta dvacet šest set dva sto jedenáct dvě stě dvacet dva.
+cs	Infolinka: +420 800 123 456	Infolinka: plus čtyři sta dvacet osm set sto dvacet tři čtyři sta padesát šest
+cs	Telefonní číslo +420 777 123 456.	Telefonní číslo plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Tel. č. +420 777 123 456	Tel. číslo plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest
+cs	Volejte na číslo +420 777 123 456.	Volejte na číslo plus čtyři sta dvacet sedm set sedmdesát sedm sto dvacet tři čtyři sta padesát šest.
+cs	Číslo +1 234 567 je velké.	Číslo plus milion dvě stě třicet čtyři tisíc pět set šedesát sedm je velké.
+cs	Rozdíl +1 234 567 a +2 345 678.	Rozdíl plus milion dvě stě třicet čtyři tisíc pět set šedesát sedm a plus dva miliony tři sta čtyřicet pět tisíc šest set sedmdesát osm.

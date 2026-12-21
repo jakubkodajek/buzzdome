@@ -135,7 +135,8 @@ describe("the pages for several slides", () => {
 
   it("of other types share only what both have, the type mixed", () => {
     const { pages, mixed } = outline([question(), slide("billboard")]);
-    expect(mixed).toEqual(["type"]);
+    // A question and a title at their theme's sizes are drawn at 138 % and 230 % of the normal text.
+    expect(mixed).toEqual(["headline.font", "type"]);
     expect(pages).toEqual([
       { gameplay: [{ sectionSlide: ["type"] }] },
       { media: [{ sectionPictureVideo: ["picture", "video"] }, { sectionSound: ["sound"] }] },

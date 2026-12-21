@@ -179,9 +179,19 @@ export function outputOfKind(kind: OutputChoice["kind"], before: OutputChoice): 
 }
 
 /**
+ * How bright a dimmer over a range shows `value`, 0 to 255: where it lies
+ * between `dark` and `bright`, held to them; a range with no width is lit,
+ * as the backend sends it the one value it has (`look::light`).
+ */
+function rangeLevel(value: number, dark: number, bright: number): number {
+  if (dark === bright) return 255;
+  return Math.round(255 * Math.min(1, Math.max(0, (value - dark) / (bright - dark))));
+}
+
+/**
  * The colour a fixture shows in `slots` (the universe, channel 1 first), as
- * CSS: its red, green and blue (white added), dimmed by its dimmer when it
- * has one; null for a fixture with no colour channels.
+ * CSS: its red, green and blue (white added), dimmed by its dimmer, plain or
+ * over a range, when it has one; null for a fixture with no colour channels.
  */
 export function fixtureColor(fixture: Fixture, slots: number[]): string | null {
   let [r, g, b, w, dimmer, colored] = [0, 0, 0, 0, 255, false];
@@ -192,8 +202,9 @@ export function fixtureColor(fixture: Fixture, slots: number[]): string | null {
     if (channel.kind === "blue") [b, colored] = [value, true];
     if (channel.kind === "white") [w, colored] = [value, true];
     if (channel.kind === "dimmer") dimmer = value;
+    if (channel.kind === "dimmerRange") dimmer = rangeLevel(value, channel.dark, channel.bright);
   });
-  if (!colored) return fixture.channels.some((c) => c.kind === "dimmer") ? `rgb(${dimmer}, ${dimmer}, ${dimmer})` : null;
+  if (!colored) return fixture.channels.some((c) => c.kind === "dimmer" || c.kind === "dimmerRange") ? `rgb(${dimmer}, ${dimmer}, ${dimmer})` : null;
   const level = (value: number) => Math.round((Math.min(255, value + w) * dimmer) / 255);
   return `rgb(${level(r)}, ${level(g)}, ${level(b)})`;
 }

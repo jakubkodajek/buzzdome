@@ -6,7 +6,7 @@
 
 use crate::{place_file, write_atomic, Context, FileAction, MediaSource, QuizFileError, Result};
 use calamine::{open_workbook_auto, Data, DataRef, Reader, SheetType, SheetVisible, Sheets, XlsxError};
-use quiz_core::{defused, export_table, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, Quiz, QuizLanguage, Slide, Table, TypedCell};
+use quiz_core::{defused, export_table, exported_media, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, Quiz, QuizLanguage, Slide, Table, TypedCell};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -654,15 +654,16 @@ fn separator(text: &str, cells: Cells) -> u8 {
 /// Writes the quiz's slides to `dest` as a CSV file that Excel opens (UTF-8
 /// with a byte order mark, cells separated by `separator`, headings in
 /// `language`) and copies the
-/// media they use, read from the package folder `root`, next to it under
-/// their own names. Media that several slides share are written once; a
+/// media its cells name (`exported_media`), read from the package folder
+/// `root`, next to it under their own names; the quiz's other media are
+/// neither copied nor reported. Media that several slides share are written once; a
 /// file of the same name with other contents already there is kept, and the
 /// copy gets a number added.
 pub fn export_sheet(quiz: &Quiz, root: &Path, dest: &Path, separator: u8, language: QuizLanguage) -> Result<SheetExport> {
     let folder = dest.parent().unwrap_or(Path::new(""));
     let mut names = BTreeMap::new();
     let (mut missing, mut refused) = (Vec::new(), Vec::new());
-    for reference in quiz.media_files() {
+    for reference in exported_media(quiz) {
         // A quiz file can name any path; only its own media are copied out.
         if !is_safe_reference(reference) {
             refused.push(reference.to_string());
@@ -1091,6 +1092,40 @@ mod tests {
         assert_eq!(back.slides[1].picture.as_deref(), Some("media/flag-2.png"));
         assert_eq!(back.slides[0].background, Some(Background::new("media/waves-2.mp4")));
         assert_eq!(fs::read(draft.join("media/waves-2.mp4")).unwrap(), b"mp4");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_export_copies_only_the_media_its_sheet_names() {
+        let dir = temp_dir("export-named");
+        let (root, out) = (dir.join("draft"), dir.join("out"));
+        fs::create_dir_all(root.join("media")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        for name in ["flag.png", "logo.png", "intro.mp4", "lobby.mp3", "films.png", "placed.png"] {
+            fs::write(root.join("media").join(name), name).unwrap();
+        }
+        let quiz = Quiz::from_json(&serde_json::json!({
+            "schemaVersion": quiz_core::SCHEMA_VERSION, "title": "Quiz",
+            "slides": [{ "id": "a", "type": "billboard", "title": "Round 1", "picture": "media/flag.png", "category": "c",
+                         "layout": [{ "x": 0, "y": 0, "w": 100, "h": 100, "kind": "picture", "file": "media/placed.png" }] }],
+            "categories": [{ "id": "c", "name": "Films", "background": { "file": "media/films.png" } }],
+            "sounds": { "slots": { "lobbyMusic": { "file": "media/lobby.mp3" } } },
+            "welcome": { "on": true, "logo": "media/logo.png", "intro": "media/intro.mp4" }
+        }).to_string()).unwrap();
+        assert_eq!(quiz.media_files().len(), 6, "the quiz uses each file");
+
+        let report = export_sheet(&quiz, &root, &out.join("quiz.csv"), b';', QuizLanguage::Cs).unwrap();
+        assert_eq!(report, SheetExport { media: 1, missing: Vec::new(), refused: Vec::new(), unmarked: Vec::new() });
+        let mut written: Vec<_> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+        written.sort();
+        assert_eq!(written, ["flag.png", "quiz.csv"]);
+
+        // A file the sheet would not name is not reported missing either.
+        fs::remove_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::remove_file(root.join("media/intro.mp4")).unwrap();
+        let report = export_sheet(&quiz, &root, &out.join("quiz.csv"), b';', QuizLanguage::Cs).unwrap();
+        assert_eq!(report, SheetExport { media: 1, missing: Vec::new(), refused: Vec::new(), unmarked: Vec::new() });
         fs::remove_dir_all(&dir).unwrap();
     }
 

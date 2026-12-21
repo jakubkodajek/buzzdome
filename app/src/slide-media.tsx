@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useApp } from "./app-context";
+import { useMediaLevel } from "./hooks";
 import { VideoIcon } from "./icons";
 import { isVideo, mediaFileName, MediaRootContext, themeFileUrl, useMediaUrl } from "./media";
 import { ShowVideo } from "./slide-video";
@@ -198,9 +199,36 @@ export function StageBackground(props: { layers: BackgroundLayer[]; mode?: Scree
   );
 }
 
-function BackgroundVideo(props: { src: string; playing: boolean; loop: boolean; muted: boolean; preload: "auto" | "metadata"; onError: () => void }) {
-  const { src, playing, loop, muted, preload, onError } = props;
+interface BackgroundVideoProps {
+  src: string;
+  playing: boolean;
+  loop: boolean;
+  muted: boolean;
+  preload: "auto" | "metadata";
+  onError: () => void;
+}
+
+/**
+ * A background video; heard (not `muted`) it sounds at the Volume and Music
+ * levels, as every video of the show does. A silent one, as every one in the
+ * editor and its thumbnails, asks for no level (a slide's Silent option is
+ * set in the editor, so no shown video turns heard or silent).
+ */
+function BackgroundVideo(props: BackgroundVideoProps) {
+  return props.muted ? <VideoElement {...props} /> : <HeardVideo {...props} />;
+}
+
+function HeardVideo(props: BackgroundVideoProps) {
+  return <VideoElement {...props} level={useMediaLevel()} />;
+}
+
+/** The video element; at `level` when one is given. */
+function VideoElement(props: BackgroundVideoProps & { level?: number }) {
+  const { src, playing, loop, muted, preload, onError, level } = props;
   const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (video.current && level !== undefined) video.current.volume = level;
+  }, [src, level]);
   useEffect(() => {
     const element = video.current;
     if (!element) return;

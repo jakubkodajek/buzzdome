@@ -51,13 +51,22 @@ export function useRun(): (call: Promise<unknown>) => void {
   return useCallback((call) => void call.catch(report), [report]);
 }
 
-/** Tells the window's step guard whenever the show's step changes (`StepGuard.shown`). */
-export function useStepShown(view: GameView | null) {
+/**
+ * Tells the window's step guard whenever the show's step changes, or that no
+ * show is on screen (`StepGuard.shown`). True while the step on screen is
+ * the first of a show that came where none was, which the guard holds
+ * longer (`FIRST_STEP_PAUSE_MS`).
+ */
+export function useStepShown(view: GameView | null): boolean {
   const { steps } = useApp();
   const step = view?.stepNo ?? null;
+  // The step last rendered (undefined before the first render) and the first step of the show on screen.
+  const [shown, setShown] = useState<{ step: number | null | undefined; first: number | null }>({ step: undefined, first: null });
+  if (shown.step !== step) setShown({ step, first: shown.step === null ? step : shown.first });
   useEffect(() => {
-    if (step !== null) steps.shown(step);
+    steps.shown(step);
   }, [step, steps]);
+  return step !== null && shown.first === step;
 }
 
 /**

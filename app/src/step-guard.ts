@@ -31,6 +31,15 @@ const STEP_COMMANDS: ReadonlySet<Command["type"]> = new Set([
  */
 export const STEP_PAUSE_MS = 300;
 
+/**
+ * The pause after the first view of a show that comes on screen where none
+ * was: a slow double click on Resume (or on a show's start) lands its second
+ * click on the step button that takes the place of the first, up to the
+ * system's double-click time after it (500 ms on Windows by default), when
+ * the show resumed fast.
+ */
+export const FIRST_STEP_PAUSE_MS = 800;
+
 export interface StepGuard {
   /**
    * Sends `command` with `send`, unless it moves the show on while the last
@@ -44,9 +53,10 @@ export interface StepGuard {
    * A new step (`GameView.stepNo`) is on screen, whoever took it: a step
    * command less than `STEP_PAUSE_MS` after it was meant for the step
    * before, as when the show took a step by itself (time up, or everyone
-   * answered).
+   * answered). Null: no show is on screen; the first step shown after that
+   * holds step commands for `FIRST_STEP_PAUSE_MS`.
    */
-  shown(step: number): void;
+  shown(step: number | null): void;
   /**
    * Flips the switch named `key` with `flip`, unless that switch was last
    * flipped less than `STEP_PAUSE_MS` ago. For every switch whose next value
@@ -67,6 +77,8 @@ export function createStepGuard(now: () => number = () => performance.now()): St
   let lastMs = -Infinity;
   /** The step on screen; null until the first view. */
   let seen: number | null = null;
+  /** No show was on screen at the last `shown`. */
+  let noShow = false;
   /** When each switch was last flipped (`flip`), by its key. */
   const flippedMs = new Map<string, number>();
   return {
@@ -80,8 +92,12 @@ export function createStepGuard(now: () => number = () => performance.now()): St
       });
     },
     shown(step) {
+      const first = noShow;
+      noShow = step === null;
+      if (step === null) return;
       seen = step;
-      lastMs = Math.max(lastMs, now());
+      // Counted as if a step was answered this much later, so the usual pause after it adds up to the longer one.
+      lastMs = Math.max(lastMs, now() + (first ? FIRST_STEP_PAUSE_MS - STEP_PAUSE_MS : 0));
     },
     flip(key, flip) {
       if (now() - (flippedMs.get(key) ?? -Infinity) < STEP_PAUSE_MS) return false;

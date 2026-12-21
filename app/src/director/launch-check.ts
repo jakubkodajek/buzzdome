@@ -6,7 +6,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { diskSize } from "../format";
 import type { Lang, Translate } from "../i18n";
-import { receiverStatusText } from "../messages";
+import { connectedHearing, receiverStatusText } from "../messages";
 import { readPreference, writePreference } from "../preferences";
 import type { Preparing } from "../audio/read-aloud";
 import type { GameView, MonitorInfo, ProjectorWindow, ReceiverInfo } from "../types";
@@ -21,7 +21,7 @@ export type CheckPart = "receiver" | "buzzers" | "projector" | "sound" | "voice"
 export type CheckState = "ok" | "warn" | "problem" | "todo";
 
 /** What the check offers to put a part right. */
-export type CheckFix = "receiverTab" | "teamsTab" | "mediaTab" | "openProjector" | "placeProjector" | "playSound" | "soundHeard" | "readAloudOn" | "readAloudOff" | "voiceLevelBack" | "effectsLevelBack";
+export type CheckFix = "receiverTab" | "receiverAuto" | "teamsTab" | "mediaTab" | "openProjector" | "placeProjector" | "playSound" | "soundHeard" | "readAloudOn" | "readAloudOff" | "voiceLevelBack" | "effectsLevelBack";
 
 export interface CheckItem {
   part: CheckPart;
@@ -78,7 +78,7 @@ export function launchCheck(t: Translate, lang: Lang, facts: LaunchFacts): Check
     buzzersCheck(t, facts.view),
     projectorCheck(t, facts.projector),
     soundCheck(t, facts.muted, facts.sound),
-    voiceCheck(t, facts.view, facts.voice),
+    voiceCheck(t, facts.view, facts.voice, facts.muted),
     diskCheck(t, lang, facts.freeDiskBytes),
   ];
   return parts.filter((item) => item !== null);
@@ -95,6 +95,11 @@ function receiverCheck(t: Translate, info: ReceiverInfo | null): CheckItem {
   if (!info.status) return { part: "receiver", state: "warn", text: t("receiverUnavailable"), fixes };
   const text = receiverStatusText(t, info.status, info.platform);
   if (receiverReady(info)) return { part: "receiver", state: "ok", text, fixes: [] };
+  // Connected, but its reports give no press: a device chosen by mistake, say, which the app opens at every start.
+  if (info.status.kind === "connected" && connectedHearing(info.status.protocol) === "noButtons") {
+    const back: CheckFix[] = info.chosen ? ["receiverAuto", ...fixes] : fixes;
+    return { part: "receiver", state: "warn", text: `${text}. ${t("receiverNoButtons")} ${t("launchKeyboardOnly")}`, fixes: back };
+  }
   const state = info.status.kind === "error" ? "problem" : "warn";
   return { part: "receiver", state, text: `${text} ${t("launchKeyboardOnly")}`, fixes };
 }
@@ -150,10 +155,12 @@ function soundCheck(t: Translate, muted: Muted, sound: SoundTry): CheckItem {
  * anything out (questions, right answers, info slides) should have each
  * clip rendered before the show reaches it, and a voice that is heard.
  */
-function voiceCheck(t: Translate, view: Pick<GameView, "readAloud" | "readCorrectAnswer" | "readInfoSlides">, { preparing, systemVoice, language, level }: VoiceFacts): CheckItem {
+function voiceCheck(t: Translate, view: Pick<GameView, "readAloud" | "readCorrectAnswer" | "readInfoSlides">, { preparing, systemVoice, language, level }: VoiceFacts, muted: Muted): CheckItem {
   const questions = view.readAloud !== "off";
   if (!questions && !view.readCorrectAnswer && !view.readInfoSlides) return { part: "voice", state: "ok", text: t("launchVoiceOff"), fixes: ["readAloudOn"] };
   const fixes: CheckFix[] = [questions ? "readAloudOff" : "readAloudOn"];
+  // The voice plays as loud as its level times the media player's volume.
+  if (muted === "player") return { part: "voice", state: "warn", text: t("launchVoicePlayerMuted"), fixes: ["mediaTab", ...fixes] };
   if (level === 0) return { part: "voice", state: "warn", text: t("launchVoiceMuted"), fixes: ["voiceLevelBack", ...fixes] };
   switch (preparing.state) {
     case "off":
@@ -163,8 +170,13 @@ function voiceCheck(t: Translate, view: Pick<GameView, "readAloud" | "readCorrec
       return { part: "voice", state: "todo", text: t("launchVoiceRendering", { done: preparing.done, total: preparing.total }), fixes };
     case "ready":
       return { part: "voice", state: "ok", text: t("launchVoiceReady", { total: preparing.total }), fixes };
-    case "failed":
-      return { part: "voice", state: "warn", text: t("launchVoiceFailed", { failed: preparing.failed, total: preparing.total }), fixes };
+    case "failed": {
+      // A question whose clip failed is read by the system voice, if there is one.
+      const counts = { failed: preparing.failed, total: preparing.total };
+      return systemVoice
+        ? { part: "voice", state: "warn", text: t("launchVoiceFailed", counts), fixes }
+        : { part: "voice", state: "problem", text: t("launchVoiceFailedUnread", { ...counts, language }), fixes };
+    }
     case "noModel":
       return systemVoice
         ? { part: "voice", state: "warn", text: t("launchVoiceSystem", { name: systemVoice }), fixes }

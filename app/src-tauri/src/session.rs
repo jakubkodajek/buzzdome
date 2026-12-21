@@ -123,6 +123,10 @@ pub struct Session {
     /// the next append cuts it first: a line written over it could leave
     /// some of it after the new line.
     torn_left: bool,
+    /// The journal's file was deleted or replaced while the show ran
+    /// (`check_journal`): lines still go to the open file, which no resume
+    /// reads.
+    gone: bool,
 }
 
 /// Why the last show cannot be read or resumed.
@@ -176,14 +180,17 @@ impl Session {
         for created in root.parent().into_iter().chain([root]) {
             quiz_file::sync_dir(created)?;
         }
-        // The quiz last: a folder without it is a show that did not start (`latest_dir`).
+        // The quiz last: a folder without it is a show that did not start
+        // (`latest_dir`). The journal is on disk before it, so a show that
+        // has its quiz and no journal lost it (`read_journal`).
         write_json(&dir.join(META_FILE), meta)?;
-        write_json(&dir.join(QUIZ_FILE), quiz)?;
         let path = dir.join(JOURNAL_FILE);
         let journal = open_journal(&path).context(FileAction::Write, &path)?;
         quiz_file::sync_dir(&dir)?;
+        write_json(&dir.join(QUIZ_FILE), quiz)?;
+        quiz_file::sync_dir(&dir)?;
         let len = journal.metadata().context(FileAction::Read, &path)?.len();
-        Ok(Session { dir, journal, len, broken: false, torn_left: false })
+        Ok(Session { dir, journal, len, broken: false, torn_left: false, gone: false })
     }
 
     /// Reopens the most recent session for appending, with its quiz and journal.
@@ -211,7 +218,7 @@ impl Session {
         if let Some(e) = &not_cut {
             app_log::note(&format!("the torn line of {} was not cut off: {e}", path.display()));
         }
-        let session = Session { dir, journal: file, len: kept, broken: false, torn_left: not_cut.is_some() };
+        let session = Session { dir, journal: file, len: kept, broken: false, torn_left: not_cut.is_some(), gone: false };
         Ok(Some(Resumed { session, quiz, journal, meta, not_cut }))
     }
 
@@ -278,6 +285,25 @@ impl Session {
         self.torn_left
     }
 
+    /// Looks whether the journal's file is still the one the show writes
+    /// to, and says why not when it is not: deleted (by a cleaning tool, an
+    /// antivirus or by hand) or another file put in its place. Appends
+    /// still work then, but no resume would read them. Once gone, it stays
+    /// gone for the show (`journal_gone`).
+    pub fn check_journal(&mut self) -> Option<NotSaved> {
+        if !self.gone {
+            self.gone = names_other_file(&self.journal, &self.dir.join(JOURNAL_FILE));
+        }
+        self.journal_gone()
+    }
+
+    /// Why the show is not saved where a resume reads it, once
+    /// `check_journal` found its journal gone.
+    pub fn journal_gone(&self) -> Option<NotSaved> {
+        let path = self.dir.join(JOURNAL_FILE);
+        self.gone.then(|| NotSaved::Io(io::Error::new(io::ErrorKind::NotFound, format!("the show's journal {} was deleted", path.display()))))
+    }
+
     /// Lets appends work again after `break_for_test`.
     #[cfg(test)]
     pub fn repair_for_test(&mut self) {
@@ -340,6 +366,31 @@ fn replayed(dir: &Path, meta: &SessionMeta, journal: &[Stamped]) -> Option<Game>
 
 fn read_meta(dir: &Path) -> Result<SessionMeta, ResumeError> {
     Ok(serde_json::from_str(&fs::read_to_string(dir.join(META_FILE))?)?)
+}
+
+/// Whether `path` no longer names the open `file`: nothing is there, or
+/// (where the system tells files apart) another file. A path that cannot be
+/// looked at for another reason is taken as still there.
+fn names_other_file(file: &File, path: &Path) -> bool {
+    match fs::metadata(path) {
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(named) => other_file(file, &named),
+    }
+}
+
+#[cfg(unix)]
+fn other_file(file: &File, named: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    file.metadata().is_ok_and(|open| (open.dev(), open.ino()) != (named.dev(), named.ino()))
+}
+
+/// On Windows (where the journal is open with FILE_SHARE_DELETE) a deleted
+/// journal is seen once its name is gone, which recent versions do at once;
+/// std gives no stable file id there, so a file put in its place is not
+/// told apart.
+#[cfg(not(unix))]
+fn other_file(_file: &File, _named: &fs::Metadata) -> bool {
+    false
 }
 
 /// Opens a journal for writing (and creates it), without append mode: see the module comment.
@@ -488,12 +539,12 @@ fn latest_dir(root: &Path) -> io::Result<Option<PathBuf>> {
 /// leaves when the disk kept the newline but not the bytes before it. Any
 /// other line that does not read as a command refuses the journal
 /// (`ResumeError::Damaged`): a newer app wrote it, or the disk damaged it.
+///
+/// A journal that is not there was deleted: a show has it before its quiz
+/// (`Session::create`), so it is not read as empty, which would resume the
+/// show from its start.
 fn read_journal(path: &Path) -> Result<(Vec<Stamped>, u64), ResumeError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
-        Err(e) => return Err(e.into()),
-    };
+    let bytes = fs::read(path)?;
     let start = if bytes.starts_with(BOM) { BOM.len() } else { 0 };
     let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(start, |last| last + 1);
     let mut commands = Vec::new();
@@ -702,6 +753,57 @@ mod tests {
         fs::write(stopped.join(META_FILE), serde_json::to_string(&meta(80)).unwrap()).unwrap();
         let summary = Session::latest_summary(&root).unwrap().unwrap();
         assert_eq!((summary.meta.started_ms, summary.command_count), (70, 2));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_show_whose_journal_is_gone_is_not_resumed_from_its_start() {
+        let root = temp_root("journal-gone");
+        let dir = journaled_show(&root, 1);
+        let journal = dir.join(JOURNAL_FILE);
+        fs::remove_file(&journal).unwrap();
+        // Resuming it would rebuild it in the lobby, with no teams and no scores.
+        assert!(matches!(Session::resume_latest(&root), Err(ResumeError::Io(e)) if e.kind() == io::ErrorKind::NotFound));
+        assert!(matches!(Session::latest_summary(&root), Err(ResumeError::Io(e)) if e.kind() == io::ErrorKind::NotFound));
+        assert!(Session::latest_unfinished(&root).is_err(), "a new show asks before it puts the show out of reach");
+        assert!(!journal.exists(), "no empty journal is made in its place");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_show_has_its_journal_once_it_has_its_quiz() {
+        let root = temp_root("journal-first");
+        let dir = journaled_show(&root, 1);
+        assert!(dir.join(QUIZ_FILE).exists() && dir.join(JOURNAL_FILE).exists());
+        let summary = Session::latest_summary(&root).unwrap().unwrap();
+        assert_eq!(summary.command_count, 2);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_journal_deleted_during_the_show_is_noticed() {
+        let root = temp_root("journal-deleted");
+        let mut session = Session::create(&root, &Quiz::new("T", vec![]), &meta(1)).unwrap();
+        session.append(&Stamped { at_ms: 5, command: Command::Next }).unwrap();
+        assert!(session.check_journal().is_none());
+        let journal = latest_dir(&root).unwrap().unwrap().join(JOURNAL_FILE);
+        fs::remove_file(&journal).unwrap();
+        // The open journal still takes lines, which no resume will read.
+        session.append(&Stamped { at_ms: 6, command: Command::Next }).unwrap();
+        assert!(matches!(session.check_journal(), Some(NotSaved::Io(e)) if e.kind() == io::ErrorKind::NotFound));
+        assert!(session.journal_gone().is_some(), "and says so from then on");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_journal_replaced_during_the_show_is_noticed() {
+        let root = temp_root("journal-replaced");
+        let mut session = Session::create(&root, &Quiz::new("T", vec![]), &meta(1)).unwrap();
+        let journal = latest_dir(&root).unwrap().unwrap().join(JOURNAL_FILE);
+        fs::remove_file(&journal).unwrap();
+        fs::write(&journal, b"").unwrap();
+        assert!(session.check_journal().is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 

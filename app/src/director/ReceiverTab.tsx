@@ -7,11 +7,12 @@ import { timeOfDay } from "../format";
 import { useBackendEvent, useGameView, useLearnProgress } from "../hooks";
 import type { Translate } from "../i18n";
 import { CrossIcon } from "../icons";
-import { awaitsAnswer, errorNotice, hex4, receiverStatusText, REMOTE_ACTIONS, remoteActionText, remoteKeyText, settingsLostNotice, vidPid } from "../messages";
+import { errorNotice, hex4, receiverStatusText, REMOTE_ACTIONS, remoteActionText, remoteKeyText, settingsLostNotice, vidPid } from "../messages";
 import { NoticeBox, ToneDot, type TonedNotice } from "../notice";
 import type { Button, BuzzerSeen, DeviceInfo, Press, PressEvent, RawReport, ReceiverInfo, ReceiverStatus, RemoteAction, RemoteKey, RemoteKeyAction } from "../types";
 import { confirmAction } from "../confirm";
 import { BuzzerColours } from "./BuzzerColours";
+import { receiverLook } from "./hardware-status";
 import { typedBuzzer } from "./team-selection";
 
 const LOG_LEN = 40;
@@ -21,12 +22,6 @@ const hexBytes = (bytes: number[]) => bytes.map((b) => b.toString(16).padStart(2
 const pressLabel = (t: Translate, p: Press) =>
   `${p.buzzer} ${buttonName(t, p.button)}${p.timer === null ? "" : ` · ${t("pressTimer", { timer: p.timer })}`}`;
 const isKeyboardOrMouse = (d: DeviceInfo) => d.usagePage === 1 && (d.usage === 2 || d.usage === 6);
-
-/** The status line's look: blue while the receiver is waited for. */
-const stateClass = (status: ReceiverStatus | null) => {
-  if (status?.kind === "connected") return awaitsAnswer(status.protocol) ? "searching" : "connected";
-  return status?.kind === "looking" ? "searching" : (status?.kind ?? "off");
-};
 
 /**
  * Receiver setup and diagnostics: pick the USB receiver, see which buzzers it hears, choose what the remote's keys
@@ -129,11 +124,12 @@ export function ReceiverTab() {
         {info && !info.status ? (
           <NoticeBox notice={{ text: t("receiverUnavailable"), detail: info.initError ?? undefined }} />
         ) : (
-          <p className={`receiver-state ${stateClass(status)}`}>
+          <p className={`receiver-state ${receiverLook(status)}`}>
             <ToneDot />
             <span>{status && receiverStatusText(t, status, info?.platform ?? "")}</span>
           </p>
         )}
+        {receiverLook(status) === "warn" && <NoticeBox tone="warn" notice={{ text: t("receiverNoButtons") }} />}
         {status?.kind === "connected" && info && !info.chosen && <p className="muted">{t("receiverFoundAutomatically")}</p>}
         {status?.kind === "connected" && !status.hasLights && <p className="muted">{t("receiverNoLights")}</p>}
         {info?.settingsError && (

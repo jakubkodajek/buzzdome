@@ -21,4 +21,14 @@ describe("show music", () => {
     expect(otherSoundPlays({ ...view, slide: { ...slide, video } }, false, null)).toBe(true);
     expect(otherSoundPlays({ ...view, slide: { ...slide, video: { ...video, muted: true } } }, false, null)).toBe(false);
   });
+
+  it("makes way for a background video with its sound on while it plays", () => {
+    const background = { file: "media/ambience.mp4", repeat: true, muted: false, sync: false };
+    expect(otherSoundPlays({ ...view, slide: { ...slide, background } }, false, null)).toBe(true);
+    expect(otherSoundPlays({ ...view, slide: { ...slide, background: { ...background, muted: true } } }, false, null)).toBe(false);
+    expect(otherSoundPlays({ ...view, slide: { ...slide, background: { ...background, file: "media/hall.jpg" } } }, false, null)).toBe(false);
+    // A synced one pauses while the show holds.
+    expect(otherSoundPlays({ ...view, onHold: true, slide: { ...slide, background: { ...background, sync: true } } }, false, null)).toBe(false);
+    expect(otherSoundPlays({ ...view, onHold: true, slide: { ...slide, background } }, false, null)).toBe(true);
+  });
 });

@@ -6,7 +6,7 @@
 //! installed (docs/releasing.md).
 
 use crate::error::{AppError, CmdResult};
-use crate::{app_log, lock_show, off_ui, read_show, refuse_show};
+use crate::{app_log, lock_show, off_ui, read_show, stage_lights, Inner};
 use serde::Serialize;
 use std::time::Duration;
 use tauri::async_runtime::Mutex;
@@ -125,9 +125,10 @@ fn available(update: &Update) -> AvailableUpdate {
 
 /// Downloads the update the check found, verifies its signature and
 /// installs it, telling `progress` how the download goes. Refused while a
-/// show runs, as installing ends the app: on Windows the installer closes
-/// it and starts the new version, elsewhere the app starts again once the
-/// new version is in place.
+/// show runs, a model is put in place or other large disk work runs, as
+/// installing ends the app: on Windows the installer closes it and starts
+/// the new version, elsewhere the app starts again once the new version is
+/// in place.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, updates: State<'_, Updates>, progress: Channel<UpdateProgress>) -> CmdResult<()> {
     // Held to the end, so a second install waits for this one.
@@ -135,7 +136,7 @@ pub async fn update_install(app: AppHandle, updates: State<'_, Updates>, progres
     let Some(Checked::Newer(update)) = checked.as_ref() else {
         return Err(AppError::NoUpdate);
     };
-    read_show(app.clone(), refuse_show).await??;
+    read_show(app.clone(), Inner::may_install_update).await??;
     let mut update = Update::clone(update);
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     let mut downloaded = 0;
@@ -164,21 +165,25 @@ fn progress_step_crossed(before: u64, after: u64, total: Option<u64>) -> bool {
     before / step != after / step || total == Some(after)
 }
 
-/// Installs `bytes`, the verified download of `update`, unless a show began
-/// during the download. No show can begin while it installs: the show state
-/// is marked as updating until the new version is in place. It is not held
-/// meanwhile, as on macOS installing may wait for a password dialog on the
-/// windows' thread.
+/// Installs `bytes`, the verified download of `update`, unless a show, a
+/// model being put in place or other large disk work began during the
+/// download (`Inner::may_install_update`). None of them can begin while it
+/// installs: the show state is marked as updating until the new version is
+/// in place. It is not held meanwhile, as on macOS installing may wait for
+/// a password dialog on the windows' thread.
 fn install(app: &AppHandle, update: &Update, bytes: &[u8]) -> CmdResult<()> {
     {
         let mut inner = lock_show(app);
-        refuse_show(&inner)?;
+        inner.may_install_update()?;
         inner.updating = true;
     }
     app_log::note(&format!("installing version {} over {}", update.version, update.current_version));
+    // The app ends without its exit event (`stage_lights::release`).
+    stage_lights::release(app);
     // On Windows the installer takes over and the app ends here.
     if let Err(e) = update.install(bytes) {
         app_log::note(&format!("installing version {} failed: {e}", update.version));
+        stage_lights::reopen(app);
         lock_show(app).updating = false;
         return Err(e.into());
     }

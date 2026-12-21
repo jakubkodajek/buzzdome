@@ -19,6 +19,7 @@ fn the_model_says_a_czech_question() {
         question: "Kolik nohou má pavouk?".into(),
         answers: vec!["Šest".into(), "Osm".into()],
         correct: false,
+        right: vec![],
         language: quiz_core::QuizLanguage::Cs,
         voice: 3,
         speed: quiz_core::DEFAULT_VOICE_SPEED,

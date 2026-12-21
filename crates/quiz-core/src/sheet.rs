@@ -13,6 +13,7 @@ use crate::settings::QuizLanguage;
 use crate::text::heading_key;
 use crate::model::{AnswerMode, CorrectAnswer, Question, Quiz, Slide, SlideContent, DEFAULT_POINTS, DEFAULT_TIME_LIMIT_S, MAX_ANSWERS, MAX_POINTS, MAX_TIME_LIMIT_S};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 use ts_rs::TS;
 
@@ -994,6 +995,25 @@ pub fn export_table(quiz: &Quiz, language: QuizLanguage, file_name: impl Fn(&str
     std::iter::once(headings).chain(rows).collect()
 }
 
+/// The media files `export_table` names in its cells: each slide's
+/// picture, sound, video and background, each once. The quiz's other
+/// media (its welcome screen's, its sounds', its categories' and the
+/// pictures of free layouts) have no column.
+pub fn exported_media(quiz: &Quiz) -> BTreeSet<&str> {
+    quiz.slides
+        .iter()
+        .flat_map(|slide| {
+            [
+                slide.picture.as_deref(),
+                slide.sound.as_ref().map(|sound| sound.file.as_str()),
+                slide.video.as_ref().map(|video| video.file.as_str()),
+                slide.background.as_ref().map(|background| background.file.as_str()),
+            ]
+        })
+        .flatten()
+        .collect()
+}
+
 /// The sheet rows of the questions with answers but none marked correct,
 /// numbered as `export_table` writes them (the headings are the first row):
 /// a sheet cannot say so, and the import makes the first answer correct.
@@ -1070,8 +1090,8 @@ fn export_row(slide: &Slide, categories: &[Category], language: QuizLanguage, fi
             set(Field::Penalty, unless(question.penalty.into(), 0));
             set(Field::ReadAs, question.read_as.clone());
         }
-        SlideContent::Billboard { title, text } if text.is_empty() => kind(Kind::Section, title.clone()),
-        SlideContent::Billboard { title, text } => kind(Kind::Section, format!("{title}\n{text}")),
+        SlideContent::Billboard { title, text } if text.is_empty() => kind(Kind::Section, one_line(title)),
+        SlideContent::Billboard { title, text } => kind(Kind::Section, format!("{}\n{text}", one_line(title))),
         SlideContent::EndOfRound { title } => kind(Kind::EndOfRound, title.clone()),
         SlideContent::Explanation { text } => kind(Kind::Explanation, text.clone()),
         SlideContent::Final { title } => kind(Kind::Results, title.clone()),
@@ -1101,6 +1121,17 @@ fn export_row(slide: &Slide, categories: &[Category], language: QuizLanguage, fi
         }
     }
     row
+}
+
+/// A section's title for its cell, whose first line is the title and the
+/// rest the text (`billboard`): a title on several lines is written on one,
+/// its lines joined by spaces, so none of it comes back as the text.
+fn one_line(title: &str) -> String {
+    if title.contains(['\n', '\r']) {
+        title.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+    } else {
+        title.to_string()
+    }
 }
 
 /// The settings shared by sounds and videos that differ from `default`'s.
@@ -1776,6 +1807,36 @@ mod tests {
         let back = question(slides(&imported)[0]);
         assert_eq!(back.answers.len(), 2);
         assert_eq!(back.answers[correct(back)[0]], "Right");
+    }
+
+    #[test]
+    fn a_section_title_on_several_lines_exports_on_one_so_it_comes_back_as_the_title() {
+        let section = |title: &str, text: &str| SlideContent::Billboard { title: title.into(), text: text.into() };
+        let quiz = Quiz::new("Quiz", vec![
+            Slide::new("a", section("Kolo 1\nHistorie", "Body\nmore")),
+            Slide::new("b", section("Kolo 2\r\n\nZeměpis ", "")),
+            Slide::new("c", section("", "Only text")),
+        ]);
+        let rows = export_table(&quiz, QuizLanguage::En, |reference| Some(reference.to_string()));
+        assert_eq!(cell(&rows, 1, Field::Text), "Kolo 1 Historie\nBody\nmore");
+        assert_eq!(cell(&rows, 2, Field::Text), "Kolo 2 Zeměpis");
+        let imported = import_tables(&[Table { name: String::new(), first_row: 1, rows, ..Table::default() }], &[], 3).unwrap();
+        let back: Vec<&SlideContent> = imported.slides.iter().map(|(_, slide)| &slide.content).collect();
+        assert_eq!(back, [&section("Kolo 1 Historie", "Body\nmore"), &section("Kolo 2 Zeměpis", ""), &section("", "Only text")]);
+    }
+
+    #[test]
+    fn the_media_an_export_names_are_those_exported_media_lists() {
+        let mut quiz = full_quiz();
+        quiz.welcome.logo = Some("media/logo.png".into());
+        let asked = std::cell::RefCell::new(BTreeSet::new());
+        export_table(&quiz, QuizLanguage::En, |reference| {
+            asked.borrow_mut().insert(reference.to_string());
+            Some(reference.to_string())
+        });
+        let listed: BTreeSet<String> = exported_media(&quiz).into_iter().map(str::to_string).collect();
+        assert!(!listed.is_empty() && !listed.contains("media/logo.png"), "{listed:?}");
+        assert_eq!(asked.into_inner(), listed);
     }
 
     #[test]

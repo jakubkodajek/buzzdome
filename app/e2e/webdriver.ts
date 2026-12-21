@@ -13,6 +13,7 @@ export const Key = {
   Escape: "\uE00C",
   Space: " ",
   ArrowRight: "\uE014",
+  ArrowDown: "\uE015",
   Control: "\uE009",
   Shift: "\uE008",
   F5: "\uE035",

@@ -9,7 +9,12 @@ on:
     branches: ["**"]
   workflow_dispatch:
 
-# A newer push to a branch cancels the run it replaces; main runs every merge.
+# A newer push to a branch cancels the run it replaces. On main a running
+# Build is never cancelled, but GitHub keeps only one waiting run in a group:
+# a merge made while another merge's run waits cancels that waiting run, so
+# that commit gets no Build and release.yml refuses to release it ("Re-run
+# all jobs" on its cancelled run checks it). A group per commit would spend
+# more Actions minutes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

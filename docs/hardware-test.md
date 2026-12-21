@@ -533,6 +533,25 @@ many buzzers as the show will have (20 or more), each with its own ID.
 Note any press that did not count (which buzzer, which step) and the two
 timings of step 3.
 
+## 8b. Stage lights on two networks
+
+The system sends an Art-Net broadcast to 255.255.255.255, and sACN to its
+multicast group, by its default route only, and the Lights tab says it is
+sending as soon as the send succeeds. Check it once with the venue laptop
+on two networks: Wi-Fi (the default route) and a cable or USB-Ethernet
+adapter to the lights node.
+
+1. Art-Net with host 255.255.255.255: switch a look. Note whether the
+   lights change, and which interface the frames leave by (Wireshark,
+   filter `udp.port == 6454`).
+2. The same with the node's own address, then with its network's
+   broadcast address (2.255.255.255 for a 2.x.x.x node). Expected: the
+   lights change both times.
+3. sACN with no host, then with the node's address. Note whether the
+   lights change each time.
+
+Note the networks, the addresses and what the lights did in each step.
+
 ## 9. Send back
 
 Attach to the project thread:

@@ -138,6 +138,18 @@ export function styleProperties(t: Translate, { slide, update }: Pick<SlideEditi
         sizing,
         change: (change) => set(change, id("font")),
         resize: (shown) => sized((on) => ({ size: storedSize(shown, on.sizing) }), id("font")),
+        // Every field, so what the pasted font leaves out goes back to the theme's; its size and weight as drawn on each text.
+        place: ({ font, size, bold, italic, underline }) =>
+          sized(
+            (on) => ({
+              font,
+              size: size === undefined ? undefined : storedSize(size, on.sizing),
+              bold: bold === THEME_TEXT[on.drawn].bold ? undefined : bold,
+              italic,
+              underline,
+            }),
+            id("font"),
+          ),
       }),
       colorRow(id("color"), "propTextColor", "descTextColor", {
         value: own?.color ?? null,

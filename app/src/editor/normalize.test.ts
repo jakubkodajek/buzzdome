@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_TIMED_BYTES, MAX_UNTIMED_BYTES, readAtMost, readsWhole, SoundTooLong } from "../audio/decode";
-import { gainAfterTrim, gainChange, readLoudnessTarget, unreadSound, writeLoudnessTarget } from "./normalize";
+import { gainAfterTrim, gainChange, gainsStillMeasured, readLoudnessTarget, unreadSound, writeLoudnessTarget } from "./normalize";
 
 describe("normalize", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -26,6 +26,22 @@ describe("normalize", () => {
     expect(gainChange(2, { gainDb: 2, status: "limited" })).toEqual({ gainDb: null, status: "limited", message: "loudnessLimited" });
     expect(gainChange(3, { gainDb: 0, status: "silent" })).toEqual({ gainDb: null, status: "silent", message: "loudnessSilent" });
     expect(gainChange(3, { gainDb: 0, status: "tooShort" })).toEqual({ gainDb: null, status: "tooShort", message: "loudnessTooShort" });
+  });
+
+  it("evens out only the sounds the slides still play as measured, and counts the others", () => {
+    const whole = { fromMs: 0, toMs: null };
+    const measured = (file: string) => ({ gainDb: 2, sound: { file, part: whole } });
+    const gains = new Map([
+      ["a", measured("a.mp3")],
+      ["b", measured("b.mp3")],
+      ["c", measured("c.mp3")],
+    ]);
+    // An AI reply replaced b's sound and removed c's slide while the window was open.
+    const slides = [
+      { id: "a", sound: { file: "a.mp3", part: whole } },
+      { id: "b", sound: { file: "other.mp3", part: whole } },
+    ];
+    expect(gainsStillMeasured(slides, gains)).toEqual({ kept: [["a", measured("a.mp3")]], changed: 2 });
   });
 
   it("measures a normalized sound's new part again, keeping its gain where the part cannot be measured", () => {

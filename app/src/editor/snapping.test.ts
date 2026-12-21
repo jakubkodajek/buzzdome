@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MIN_FRAME_SIDE, STAGE_HEIGHT, STAGE_WIDTH } from "../bindings/Constants";
+import { clampFrame } from "../host/layout";
 import { wholeOnStage } from "./layout-edits";
 import { KEPT_ON_STAGE, keptOnStage, moveFrame, nudgeFrame, resizeFrame } from "./snapping";
 
@@ -57,6 +58,84 @@ describe("resizing an object", () => {
   });
 });
 
+describe("resizing an object as large as the stage", () => {
+  it("stops the edge it moves where the object is as wide or as high as the stage, so the other side stays", () => {
+    const bar = { x: 0, y: 0, w: STAGE_WIDTH, h: 160 };
+    expect(clampFrame(resizeFrame(bar, "w", -100, 0, false, [], null).frame)).toEqual(bar);
+    const wide = { x: 100, y: 100, w: 1700, h: 900 };
+    const west = clampFrame(resizeFrame(wide, "w", -500, 0, false, [], null).frame);
+    expect([west.x + west.w, west.w]).toEqual([1800, STAGE_WIDTH]);
+    const north = clampFrame(resizeFrame(wide, "n", 0, -500, false, [], null).frame);
+    expect([north.y + north.h, north.h]).toEqual([1000, STAGE_HEIGHT]);
+    expect(resizeFrame(wide, "e", 900, 0, false, [], null).frame).toEqual({ x: 100, y: 100, w: STAGE_WIDTH, h: 900 });
+  });
+
+  it("keeps its shape with Shift from a top left corner no larger than the stage, so the corner across stays", () => {
+    const { frame } = resizeFrame({ x: 100, y: 100, w: 400, h: 200 }, "nw", -3000, -3000, true, [], null);
+    expect(frame.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(frame.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect([frame.x + frame.w, frame.y + frame.h]).toEqual([500, 300]);
+    expect(clampFrame(frame)).toEqual(frame);
+  });
+
+  it("keeps its shape with Shift from a side no larger than the stage, round the middle it keeps", () => {
+    const picture = { x: 400, y: 500, w: 1200, h: 400 };
+    const north = resizeFrame(picture, "n", 0, -500, true, [], null).frame;
+    expect(north.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(north.w / north.h).toBeCloseTo(3, 1);
+    expect([north.x + north.w / 2, north.y + north.h]).toEqual([1000, 900]);
+    expect(clampFrame(north)).toEqual(north);
+    const tall = { x: 800, y: 300, w: 200, h: 600 };
+    const east = resizeFrame(tall, "e", 400, 0, true, [], null).frame;
+    expect(east.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect(east.w / east.h).toBeCloseTo(1 / 3, 2);
+    expect([east.x, east.y + east.h / 2]).toEqual([800, 600]);
+    expect(clampFrame(east)).toEqual(east);
+    const south = resizeFrame(picture, "s", 0, 400, true, [], null).frame;
+    expect(south.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect([south.x + south.w / 2, south.y]).toEqual([1000, 500]);
+  });
+
+  it("keeps its shape with Shift from a right or bottom handle no larger than the stage, so the side across stays", () => {
+    const wide = { x: 0, y: 0, w: 1600, h: 400 };
+    const corner = resizeFrame(wide, "se", 1000, 600, true, [], null).frame;
+    expect(corner.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(corner.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect(corner.w / corner.h).toBeCloseTo(4, 1);
+    expect([corner.x, corner.y]).toEqual([0, 0]);
+    expect(clampFrame(corner)).toEqual(corner);
+    const east = resizeFrame({ x: 0, y: 400, w: 1600, h: 200 }, "e", 2000, 0, true, [], null).frame;
+    expect(east.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(east.w / east.h).toBeCloseTo(8, 1);
+    expect(east.x).toBe(0);
+    expect(clampFrame(east)).toEqual(east);
+    const south = resizeFrame({ x: 800, y: 0, w: 200, h: 600 }, "s", 0, 2000, true, [], null).frame;
+    expect(south.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect(south.w / south.h).toBeCloseTo(1 / 3, 2);
+    expect(south.y).toBe(0);
+    expect(clampFrame(south)).toEqual(south);
+  });
+
+  it("keeps all of the clock's bar on the stage by the edge it moves", () => {
+    const bar = { x: 200, y: 0, w: 1500, h: 160 };
+    expect(resizeFrame(bar, "e", 400, 0, false, [], null, null, true).frame).toEqual({ x: 200, y: 0, w: STAGE_WIDTH - 200, h: 160 });
+    expect(resizeFrame(bar, "w", -300, 0, false, [], null, null, true).frame).toEqual({ x: 0, y: 0, w: 1700, h: 160 });
+    expect(resizeFrame({ x: 0, y: 900, w: 1920, h: 160 }, "s", 0, 200, false, [], null, null, true).frame).toEqual({ x: 0, y: 900, w: 1920, h: STAGE_HEIGHT - 900 });
+    const shaped = resizeFrame(bar, "se", 600, 600, true, [], null, null, true).frame;
+    expect(shaped.x + shaped.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(shaped.y + shaped.h).toBeLessThanOrEqual(STAGE_HEIGHT);
+    expect([shaped.x, shaped.y]).toEqual([200, 0]);
+  });
+
+  it("keeps the side across from the handle where the pointer moves by part of a pixel", () => {
+    let frame = { x: 100, y: 100, w: 200, h: 200 };
+    for (let i = 0; i < 5; i++) frame = resizeFrame(frame, "w", 10.5, 0, false, [], null).frame;
+    expect(frame.x + frame.w).toBe(300);
+    for (let i = 0; i < 5; i++) frame = resizeFrame(frame, "n", 0, -10.5, false, [], null).frame;
+    expect(frame.y + frame.h).toBe(300);
+  });
+});
+
 describe("nudging an object", () => {
   it("moves it by the arrow's step", () => {
     expect(nudgeFrame(box, -10, 1)).toEqual({ x: 90, y: 101, w: 400, h: 200 });
@@ -77,6 +156,14 @@ describe("resizing a question's answers above the bar's band", () => {
     expect(frame.y + frame.h).toBe(limit);
     expect(frame.w / frame.h).toBeCloseTo(answers.w / answers.h, 1);
     expect(frame.x).toBe(answers.x);
+  });
+
+  it("keeps the shape with Shift from the top right corner, no wider than the stage", () => {
+    const { frame } = resizeFrame(answers, "ne", 1000, -1000, true, [], null, limit);
+    expect(frame.w).toBeLessThanOrEqual(STAGE_WIDTH);
+    expect(frame.w / frame.h).toBeCloseTo(answers.w / answers.h, 1);
+    expect([frame.x, frame.y + frame.h]).toEqual([answers.x, answers.y + answers.h]);
+    expect(clampFrame(frame)).toEqual(frame);
   });
 
   it("is lifted where it cannot be smaller, so it does not jump when let go", () => {

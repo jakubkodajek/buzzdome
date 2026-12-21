@@ -182,7 +182,7 @@ async function everyoneBuzzes(q: number): Promise<void> {
   // Distinct timers 3 ms apart, as the radio's slots would give them.
   const timers = new Map(shuffled(BUZZERS).map((buzzer, i) => [buzzer, 40 + 3 * i]));
   const order = [...BUZZERS].sort((a, b) => timers.get(a)! - timers.get(b)!);
-  // The app drops a buzz whose timer is longer than the round has run (receiver.rs `stale_buzzes`).
+  // The app drops a buzz whose timer is longer than the round has run, give or take `ROUND_SLACK_MS` (crates/buzzers receiver.rs `is_stale`).
   await sleep(Math.max(...timers.values()) + 150);
   await fake.pressTogether(shuffled(BUZZERS).map((buzzer) => ({ buzzer, button: "big" as Button, timer: timers.get(buzzer)! })));
   const buzzed = await app.waitView(`question ${q + 1}: the fastest buzz`, (v) => step(v) === "question:buzzed" && v.buzzes.length === TEAMS, STEP_MS);

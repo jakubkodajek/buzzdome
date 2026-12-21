@@ -105,7 +105,13 @@ draws slides without a show.
   command (`step-guard.ts`) while the last one is unanswered and for
   `STEP_PAUSE_MS` (300 ms) after its answer, less than a person takes to
   see the new step, so a double press never runs the step after the one on
-  screen, however long the journal write took. Presses and score changes are never dropped,
+  screen, however long the journal write took. The first step shown
+  after no show was on screen (Resume, or a show's start) holds step
+  commands for `FIRST_STEP_PAUSE_MS` (800 ms) instead, so the second click
+  of a slow double click on Resume (up to the system's double-click time,
+  500 ms by default on Windows) does not take that step; the Director
+  marks it with `data-first-step`, and the E2E harness waits the longer
+  pause there. Presses and score changes are never dropped,
   nor is Restart question, which the quizmaster confirms first.
   A step command also carries the step the window shows (`GameView.stepNo`,
   `Game::step_no`, counted in `Game::apply` by `same_step`), and `dispatch`
@@ -120,7 +126,11 @@ draws slides without a show.
   step taken as it opens is not missed.
   Show keys count as typing only in text fields: after the quizmaster
   touched a slider, checkbox or list, the keys still work, and a slider
-  lets go of the focus when released.
+  lets go of the focus when released. During a show a pointer pick lets
+  go of focus for a control that is a button only by its role too (a
+  buzzer chip, which takes Space itself), and the Teams tab's new-team
+  field lets go of it once Enter or a paste of several names has sent
+  them, as the score and new-buzzer fields do.
 - **Where Next goes.** `Game::following` decides it: the next slide, or
   after the last slide the final ranking, unless the quiz has a final slide
   of its own (`Quiz::final_slide`), which then is the ranking and the show
@@ -180,6 +190,10 @@ draws slides without a show.
   (`Voice::installing`) are taken before the show state, never under it:
   installing an update or the voice model marks the show state
   (`updating`, `voice_unpacking`) so that no show begins meanwhile.
+  Installing an update is refused with `diskBusy` or `voiceInstalling`
+  while disk work or a model unpack runs, both before the download and
+  again before installing, and disk work and model unpacking are refused
+  with `updateInstalling` while an update installs.
   The themes folder's locks (`.lock`, held by an AI app's server while it
   puts a design in place, and `.show`, the app's hold while a show runs)
   are files other processes take too, so they are never waited on under
@@ -197,7 +211,10 @@ draws slides without a show.
   `receiver.json` changes one at a time (`SettingsChange`, whose lock is
   never taken under the show state), so two quick clicks cannot lose either
   change; and every atomic write has a temporary file of its own
-  (`quiz_file::write_atomic`). The editor's commands that open, save or
+  (`quiz_file::write_atomic`): `.{name}.{pid}-{n}.saving`, or for a name
+  over 120 bytes `.{first 80 bytes}~{16 hex of its SHA-256}.{pid}-{n}.saving`,
+  so a name up to the 255-byte limit saves; the cleanup of stale twins
+  knows both. The editor's commands that open, save or
   copy large files, or read a sheet, are refused during a show, and so are
   the media library's copies; while one runs it marks the show state
   (`DiskWork`, `disk_work`), so no show begins until it is done (`diskBusy`).
@@ -210,7 +227,12 @@ draws slides without a show.
   (`saveHangs`), and a command the thread has not begun is given up
   (`showBusy`) and never made, so the quizmaster can give it again without
   it happening twice. A command behind a burst of quick writes is only
-  waited for. The step being saved is made once the write finishes, which
+  waited for. The show thread takes the show state through
+  `show_thread::lock`: time spent waiting for a start or resume that holds
+  the state on a worker thread does not count toward `STUCK_AFTER`; such
+  a wait counts as stuck only after 9 s (`STUCK_WAITING_AFTER`), so a
+  journal write that hangs during a start or resume is still told, and
+  the thread's own work is watched from the moment it has the state. The step being saved is made once the write finishes, which
   the banner says, so it is not given twice. Presses, from the buzzers,
   keys and on-screen buzzers alike, are never given up: they wait in the
   queue and count by their time once the write finishes.
@@ -326,7 +348,15 @@ draws slides without a show.
   until another show starts; Settings turns it off for the computer
   (`preferences.ts`). Only a person can tell that sound reaches the hall,
   so the check plays the app's own right-answer sound at the show's
-  volume and asks.
+  volume and asks. A receiver connected through a protocol that reads no
+  button (raw reports only, or learned with none) is not ready: the status
+  bar names it ("Receiver reads no buzzers"), the check warns and offers
+  Find the receiver automatically when a receiver was chosen, plus the
+  Receiver tab, and that tab shows its status line amber with what to do.
+  The voice row warns when the media player's volume is at zero, which
+  silences the voice too; when clips failed and there is no system voice
+  for the quiz's language, it is a problem, as those questions will not be
+  read.
 - **Sound.** The Director window plays the show's sounds and the slides'
   sound clips, because it stays open for the whole show and the projector
   window may not. Spec SN-5 moves playback into the Rust shell later. The
@@ -384,7 +414,15 @@ draws slides without a show.
     `waveform.ts`, and `VideoTrimDialog.tsx`, sharing the part state, keys
     and controls in `part-editing.tsx`) and Normalize volume window
     (`LoudnessDialog.tsx`, `normalize.ts`) only change `part`, `replay` and
-    `gainDb`; files are never rewritten.
+    `gainDb`; files are never rewritten. Cancel or Escape while the trim
+    window measures the new part applies nothing; choosing to keep
+    editing returns to the window, where OK measures and applies again.
+    Even out all sounds keeps each measurement with the file and part it
+    was taken on: a slide given another sound or part while the window is
+    open (an AI reply) counts as measured again only once the new one is
+    measured, a removed slide no longer counts, and Apply sets a gain only
+    where the slide still plays the file and part measured; its note
+    counts only those, and a caution counts the ones left as they were.
 - **Background video.** `StageBackground` (`slide-media.tsx`) plays it with
   its options. Sync
   with quiz reads `GameView.onHold` from the core (a player answering, the
@@ -453,11 +491,18 @@ so a wrong value reads as missing (the theme's look) instead of refusing
 the quiz. A font name cannot hold quotes, so the UI can put it in a style
 sheet as it is.
 
+A `quiz.json` whose `schemaVersion` is missing, 0, fractional, negative
+or not a number is refused as a syntax error before any migration
+(`Quiz::read_value`): migrating it as the oldest version would empty every
+question's right answers.
+
 Reading a quiz (`Quiz::read_json`) also says what it left out
 (`ReadQuiz::dropped`): a `theme` that is no theme id (`ThemeUnread`; the
 quiz then has the default look), style values that did not read
 (`SlideStyle::left_out`, by comparing the file's `style` with the style
-read) and what a slide's type cannot play (`drop_unplayable`), each as the
+read; a text box's by its path, `layout.N.style.key`, also when another
+object of the same layout did not read, objects being matched by their
+place in the file) and what a slide's type cannot play (`drop_unplayable`), each as the
 `Problem` it would be. Opening a file in the editor writes the draft
 without them and marks it unsaved; `draft.json` keeps the list until the
 draft is saved, and File › Info shows it, so a save never removes
@@ -480,7 +525,10 @@ before version 5 takes a fastest-finger buzz from any button and lets a
 player who joins during the question play in it at once, one begun before version 6 asks a question
 it goes back to again, one begun before version 7 waits for Next to
 start a question's clock, and one begun before version 8 takes no buzz
-while one is judged instead of queuing them. Version 3 also
+while one is judged instead of queuing them. One begun before version 10
+closes a question Next ends in the grace after time up as the
+quizmaster's, plays no joker on an interim ranking, and lets a player be
+added with a name another player has. Version 3 also
 changed what is not kept so (ties, accents in names), so a show begun
 before it, or under a newer app's rules, resumes with a warning that its
 scores may differ (`RulesChanged`); from version 3 on
@@ -575,7 +623,16 @@ table view toggle. It edits a quiz; it never touches a running show.
   an operation is told to the backend at once (`editor_pending`, no lock),
   so `UnkeptEdits` and closing the app count it as unsaved until a write
   with that number or a higher one arrives. `draft.json` is marked unsaved
-  before the edited `quiz.json` is written and saved only after it. The
+  before the edited `quiz.json` is written and saved only after it. If
+  `draft.json` cannot be written after a save has written the quiz file,
+  the save still succeeds: the saved pointer stays in memory under the
+  editor lock (`editor::Unwritten`) and every editor command tries to
+  write it again; after a restart the draft is as `draft.json` says: after
+  a Save it asks once too often, but after a Save As it names the file
+  saved from, so the next Save writes over that file without asking. An edit made meanwhile is still
+  written to the draft's `quiz.json` when the stored `draft.json` already
+  says unsaved; otherwise the edit is refused. The quizmaster is not
+  warned about the unwritten pointer (it is only logged). The
   slide clipboard and a copied property value belong to their draft, so
   a slide never brings a media name into another quiz. A test run holds
   the draft folder it plays from: switching drafts keeps it.
@@ -686,6 +743,27 @@ table view toggle. It edits a quiz; it never touches a running show.
   that draws each design in the quiz's theme, measured and scaled to its
   tile. The default design is stored as no value (`DEFAULT_TIMER`), so a
   quiz without a choice reads in builds before the designs.
+- **Canvas.** A frame resized without Shift never grows larger than the
+  stage, so the side across from the handle stays; the clock's bar is
+  also kept on the stage, and frame edges are rounded, not sizes
+  (`snapping.ts`, `resizeFrame`). With Shift, a side handle scales an
+  object round the middle of the other axis, and any handle keeps the
+  object no larger than the stage, except a question's answers above
+  the bar's band, which a handle moving the right edge and the bottom
+  (the bottom right corner, or the right side round its middle) grows
+  until their bottom reaches the band, wider than the stage if it must
+  (then cut to the stage's width). A drag is let go, as with Escape, when the slide
+  shown changes or one of its layout objects is moved, removed or
+  reordered under it (Delete, Undo, PageDown, an AI reply), and its
+  release then moves nothing. A change to an object's look or text, such
+  as a panel field applied as the press takes its focus, does not end the
+  drag.
+- **Font row.** It compares, copies and pastes a font as it is drawn:
+  its size as a share of the slide's normal text (the theme's size too)
+  and bold resolved against the theme. Several slides whose texts are
+  drawn at different sizes show Font as Mixed. A paste stores the size
+  for each target's own sizing, and none where it is that target's theme
+  size. Reset sets each text's own theme look.
 - **Categories.** A category (spec QZ-10, `quiz_core::category`) is a
   background and a style that applying copies onto slides (`formatLike` in
   `slides.ts`), so drawing a slide never looks one up and the rule of what
@@ -710,7 +788,12 @@ table view toggle. It edits a quiz; it never touches a running show.
   alike; so is the line a slide is listed by (`slideTitle`), which the
   Director shows for the next slide (`GameView.next_slide`). `MediaRootContext` sits above
   every screen that resolves media, so the editor, the Director and their
-  sound hooks agree on the folder.
+  sound hooks agree on the folder. A free layout's box is fitted with its
+  words whole (`FreeSlide.tsx`, `fitApart`): it is drawn smaller, down to
+  the floor (`MIN_FIT`), before a word breaks; only a word too long for
+  its box at the floor breaks, and the box is then drawn as large as it
+  fits so. Its words are drawn as measured, so one that fits whole never
+  breaks at its last letter.
 - **Spreadsheets.** File › Import and Export (spec QZ-8, columns in
   quiz-format.md). `quiz_file::read_tables` reads a workbook (calamine,
   visible worksheets) or a CSV file (encoding and separator detected) into
@@ -738,7 +821,13 @@ table view toggle. It edits a quiz; it never touches a running show.
   next to the CSV (`place_file`, shared with media imports: the same name
   with the same bytes is reused, another gets a number) and writes the file
   atomically, skipping a media reference that would leave the quiz
-  (`SheetExport.refused`). `quiz-file` holds the extensions
+  (`SheetExport.refused`). Export and the sheet template copy only the
+  media the sheet's cells name (each slide's picture, sound, video and
+  background; `quiz_core::exported_media`); the welcome screen's, the quiz
+  sounds', the categories' and free-layout media are neither copied nor
+  reported missing. A section title with line breaks is exported on one
+  line, its lines joined by spaces, as a section cell's first line is its
+  title. `quiz-file` holds the extensions
   (`SHEET_EXTENSIONS`, `CSV_EXTENSION`); `sheet.ts` holds the separator per
   language and the sample sheet.
 - **Test run.** F5 (from the start) and Shift+F5 (from the selected slide)
@@ -905,6 +994,9 @@ packages users will install are read the same way.
   so the player's name is the only record; `GameView.teams` (`TeamView`)
   derives the pairs. `PairTeam` gives a buzzer a name and takes it from any
   other player; renaming a player in the table pairs or unpairs the same way.
+  From rules version 10 `AddPlayer` also takes a name another player has
+  (`Game::take_name_from_others`), so a name is on one buzzer at most;
+  show-sim checks this after every command.
 - **Director.** `TeamList.tsx` sits beside the players table: buzzers
   without a team, the team names with their buzzers, and adding, pasting or
   loading names (typed or pasted: `team-names.ts`, one per line; a file:
@@ -1023,7 +1115,9 @@ packages users will install are read the same way.
   `asking`); from rules version 7, whose questions start as they are
   shown, also the next question's on the slide before it (the lobby, a
   billboard announcing it, an explanation, an end of round, or the
-  answer of the question before; `Game::joker_slide`), so a joker always covers all or nothing of what the question
+  answer of the question before; `Game::joker_slide`), and from rules
+  version 10 on an interim final ranking once it is shown in full (its
+  last step, where Next leaves it), so a joker always covers all or nothing of what the question
   gives. `credit` doubles the points, gain or penalty, and the player's
   mark keeps the doubled amount, so `RestartQuestion` takes back what was
   given and the joker stays on the question asked again. Entering a slide
@@ -1173,6 +1267,21 @@ packages users will install are read the same way.
   The music level also takes a slide's own sound and video and the media
   player with its sound board (`mediaLevel`, Jakub's choice of
   2026-12-12), so the three sliders cover everything the show plays.
+  A slide's background video with its sound on (Silent off) is a video
+  like any other: it plays at the player's volume times the music level,
+  the show music makes way for it while it plays (a synced one pauses
+  while the show holds), and the voice does not read a question by itself
+  over it, nor the right answer while one that repeats and is not synced
+  plays on; the Read button still reads.
+  While the voice level or the player's volume is at zero, the show starts
+  no reading by itself, so a `clockAfterReading` question starts its clock at once
+  and the music is not ducked; the Read button still reads, at that level,
+  and shows it speaking. A reading already under way goes on at the
+  new level, and Stop reading ends it. Until the levels and the player's
+  volume have loaded, the voice plays at full gain; if they load muted
+  after a show reading has begun, the reading stops and a question waiting
+  for it starts its clock. A level change while a clip is still being
+  fetched applies when the clip starts.
   A tap on a level's name mutes it and a second tap brings it back to
   the level it was last heard at (`director/sound-levels.ts`), as the
   check before a show does when it says a level is muted; the Volume
@@ -1210,6 +1319,25 @@ and has no rules of its own: what it accepts is what `quiz_file` and
   written only into a new folder, a quiz folder or one of media, and a
   `.quiz` file is replaced only when asked. The MCP tools are a thin
   layer over it.
+- **Quiz changes.** `quiz_edits` makes the changes an assistant writes
+  (`change_quiz`, and the editor's AI assistant). What a change wrote
+  and the quiz cannot take is left out, and the quiz keeps what it had;
+  nothing left out goes unsaid. A list written as no list (one entry, a
+  text) is reported as `listUnread` for `categories` and `pronunciations`
+  and as `layoutItemUnread` for a slide's `layout` (`null` still clears
+  it). A theme the app does not have, an unreadable
+  value, or a null theme on a quiz with a theme is `valueLeftOut`. A file
+  outside `media/` on a slide, the welcome screen, a category or a sound
+  is `media`, `welcomeMedia`, `categoryMedia` or `soundMedia`; a video
+  written beside a picture is `pictureAndVideo`; layout objects past 40
+  are `tooManyLayoutItems`; a second `addPronunciations` entry for a word
+  given in the same change is named by its place (`addPronunciations.N`).
+  `change_quiz`'s `leftOut` names a slide it added by the id `quiz.json`
+  gives it (`slide-N`), not "new N" (`apply_resolved`). In the editor, a
+  slide an AI reply changes never names a category the quiz no longer
+  has: if the quizmaster changed or deleted the categories while the
+  model wrote, the slide's category is left out, as for added slides
+  (`ai-changes.ts`).
 - **Roots.** The MCP tools work only in the folder the quizmaster chose
   (`roots::Roots`, from `AiSettings::roots`), as the reference filesystem
   server works only in the folders on its command line. A
@@ -1356,6 +1484,35 @@ its text, and the answers); `crates/voice` decides how it is said
   and "three quarters" (were "tattoo" and "three or four"). Czech
   spelled acronyms are still heard unevenly ("HIV" read as "há í vé"
   is often misheard); a quiz that cares writes them in `readAs`.
+  Further rules (2026-12-18): after a "+" that follows no operand,
+  Czech keeps a number's spaced groups apart, read one by one as a
+  phone number ("+420 123 456 789", "Tel.:+420 123 456 789"; a plus
+  after a digit or a closing bracket is a sum's, "1 234 567 + 2 345
+  678", and keeps them whole), unless a unit or counted noun follows it, its last
+  group is "000", or a word before the "+" names no phone (only "tel.",
+  "telefon", "mobil", "fax", "volejte", "zavolejte", "kontakt",
+  "infolinka", "linka" and their forms, also with "na" between ("Volejte
+  na +420 …"), "číslo" or "č." after one of them or after "telefonní"
+  or the like, no word, or a phone number read apart and a comma,
+  "nebo", "či" or "a" before, keep the groups apart); then it is a
+  signed amount ("+25 300 000 Kč", "+10 500 000 bodů", "Rozdíl je +1 234
+  567", "Číslo +1 234 567 je velké"). A "+" at the start of a text is said. "H:MM" followed by a
+  thousands group is a ratio only for a map scale ("1:50 000", or after
+  "měřítko"/"scale"); otherwise it is a time ("Koncert 20:15 300
+  diváků"). Right after "kolik", a capital unit that is also a word ("V",
+  and "A" for amperes, which is read as a unit only there) is the unit at
+  the end or before a lowercase word that is not a joining word ("Kolik V
+  má zásuvka?", "Kolik V.", "Kolik A teče?"); before a capitalised word or a joining
+  word it stays as written ("Kolik V Praze", "Kolik A a B?"). "A" is at
+  the end only with nothing, "?" or "!" after it: before other
+  punctuation it is a letter ("Kolik A. Dvořák", "Kolik A, B a C?"),
+  while "V" stays the unit ("Kolik V, když …", "Kolik V: 230, nebo 400?"). The
+  rule cannot tell a verb from another lowercase word, so "Kolik A
+  dostal Petr?" says amperes and "Kolik V roce?" volts (a quiz that
+  means a grade or the preposition writes `readAs`). A
+  one-letter Roman numeral among Roman numeral answers reads as they do
+  ("Jiří V" beside "Karel IV"). "V. o. s." is no ordinal. A version group
+  too long for a number is said digit by digit.
 - **Pronunciation list.** A quiz's `pronunciations` (`docs/quiz-format.md`)
   say how the voice reads words it gets wrong, such as foreign names
   ("Connery" said "Koneri"), wherever they are: every voice line is made
@@ -1382,7 +1539,13 @@ its text, and the answers); `crates/voice` decides how it is said
   is a line of its own (`Line::correct`): "Správná odpověď je za Bé"
   / "The right answer is B" (`speech::right_answer`), 250 ms, then the
   answer; several right answers are said after "Správné odpovědi jsou:"
-  each with its letter. An info slide's title (`Line::title`) is a
+  each with its letter. The right-answer line (`VoiceLine.correct`) carries
+  the question as read and the whole answer list, and marks the right
+  answers in the optional list `right`: the voice says only those, but
+  reads each as the question's clip does (times after "Kdy?", an answer's
+  own letter typed before it, a letter of a series). A line without
+  `right` reads as before; clip names hash the spoken words, so only clips
+  whose words change are rendered again. An info slide's title (`Line::title`) is a
   sentence of its own, 500 ms before its text. The engine takes 12 denoising steps (the model's own
   default for its best quality; sherpa-onnx's example takes 8) and the
   quiz's speed, 80 to 120 percent.
@@ -1429,6 +1592,14 @@ its text, and the answers); `crates/voice` decides how it is said
   language, voice, speed, the parts' words and pauses), so an edited question gets a new clip and an
   old one is never played for it; the file is written beside its name and
   renamed. The app's asset scope (one for every window) includes the folder.
+  Serving a clip marks it used (its modified time, at most once a day).
+  Clips are pruned once per app run (on the Director's first
+  `voice_model` call, or the first rendering `voice_clip`): `.partial`
+  files older than an hour, clips unused for 8 weeks, then the least
+  recently used clips beyond 1 GiB; a deleted clip is rendered again when
+  asked for. Pruning is not `DiskWork`: it never refuses a show, and it
+  stops deleting as soon as a show begins (`refuse_during_show` before
+  each delete).
 - **Show.** Once a show with reading on is loaded, the Director renders
   the clip of each line it will read not kept yet (`showLines`: the
   questions, their right answers and the info slides, as switched), one
@@ -1461,8 +1632,9 @@ its text, and the answers); `crates/voice` decides how it is said
   The quiz's `readAloud` only says how a show starts: the quizmaster
   switches reading for the running show (the Questions switch at the
   foot of the command panel, the check before a show, Settings › Voices for
-  reading aloud; a tap on the Questions switch reads the question with its
-  answers, from off or from the question alone, and the next tap nothing,
+  reading aloud; a tap on the lit Questions switch always turns reading
+  off, and a tap on the dark one reads the question with its answers, so
+  a quiz that reads the question alone reaches its answers with two taps,
   `readingTapped`), which journals `SetReadAloud { readAloud }` so a resumed
   show reads as it did. `GameView.readAloud` is what the show reads
   (`Game::read_aloud`), and `waits_for_reading` goes by it; switched off
@@ -1855,9 +2027,24 @@ disk writes. `execute_at`
 applies the command to a copy of the game, appends it to the journal
 (fsync'd file), swaps the new state in, sends light effects to the driver,
 and only then emits the new state to the windows. If the journal write
-fails, the press is rejected and the screen does not change. A new show's
+fails, the press is rejected and the screen does not change. Only a step
+that begins a fastest-finger round (into FastestFinger or Buzzed from a
+mode that takes no buzzes) or begins answers (into Answers) gives the
+buzzers its mode before the journal write, and a failed write puts that
+mode back; every other step gives the buzzers its mode only once it is
+written. A failed write out of a round must not make the receiver end and
+restart the round, which resets `round_from_ms` and drops every later
+buzz as stale. A new show's
 session folder, and the journal's entry in it, are synced to disk when the
-show starts, so a power cut cannot lose the journal itself. Commands from
+show starts, so a power cut cannot lose the journal itself. Its
+`journal.jsonl` is created and synced before its `quiz.json`, so a session
+folder with `quiz.json` but no journal lost it, and resuming it is refused
+(`showNotRead`) instead of resuming an empty show from the lobby. Every
+2 s the show thread checks that the journal's path still names the open
+file (the same device and inode on Unix; on Windows only that the name is
+still there); if not, the Director shows `showNotSaved` (the show's journal
+was deleted) until the show ends. The show runs on so its results can
+still be exported, but nothing is saved any more. Commands from
 the windows (`dispatch`: keyboard and on-screen buzzers, the quizmaster's
 buttons) are timed the same way: the time is read before the press or
 command joins the show queue (`show_thread::press`, `show_thread::run`),
@@ -1942,7 +2129,12 @@ grace covers presses the receiver thread has read but not yet passed on.
 Later presses are refused. A question the quizmaster ends (or a switch
 closes) in that grace ends timed out, as by time up, and gives the
 time's-up cue too (`Game::close_question`): sound, stage-light flash and
-the OSC/MIDI cue, once whichever way it closes. Each round, the thread reads the clock once,
+the OSC/MIDI cue, once whichever way it closes. With a clock left to run
+out (`run_clock_out`) and nobody left to answer, a question ended in that
+grace closes as everyone having answered (`Game::end_running`,
+`close_answered`) and takes the step time up would; from rules version 10
+Next ends it this way too, as End question always did, where before Next
+closed it as the quizmaster's, which waits. Each round, the thread reads the clock once,
 handles the events received up to then and ticks at that moment; events
 that come in meanwhile wait for the next round, so a burst of presses never
 holds the clock or time up back.
@@ -2105,7 +2297,11 @@ share a colour (answered and locked do by default). The shell hands the
 colours to the receiver thread (`ReceiverHandle::set_colours`), which keeps
 them for every receiver that connects and passes them to the protocol
 (`Protocol::set_colours`) before the mode and lights when it sets one up;
-the 303S driver repaints the buzzers when they change, so a new colour
+the Director sends colour picks one after another, each on top of the set
+the backend accepted last (`director/colour-picks.ts`), as
+`receiver_set_colours` stores the whole set; a reset goes through the same
+queue, and picks after it start from the set `receiver_info` gives once it
+is done. The 303S driver repaints the buzzers when they change, so a new colour
 shows at once, also mid-question. Not in a fastest-finger round, nor while
 its buzz is judged: there the driver keeps the new colours until the mode
 leaves the round (`encode_mode`), as a buzzer that turned another colour
@@ -2289,11 +2485,14 @@ section 3).
    for WKWebView. When a test fails, each window's screenshot and text go up
    as the `e2e-output` artifact.
 
-A newer push to a branch cancels that branch's running checks; main checks
-every merge.
+A newer push to a branch cancels that branch's running checks. On main a
+running Build is kept, but a merge made while another merge's Build waits
+cancels the waiting one, and `release.yml` refuses to tag that commit until
+it is re-run ("Re-run all jobs" on its cancelled run).
 
-`.github/workflows/nightly.yml` runs every night that main has a new commit
-(and always on "Run workflow"):
+`.github/workflows/nightly.yml` runs every scheduled night until a night's
+soak has passed on main's head (no time window, as GitHub starts scheduled
+runs hours late), and always on "Run workflow":
 30 000 random shows with up to 50 buzzers (`crates/show-sim`), 10 000 crash
 drills through the real journal (`app/src-tauri/src/crash_drill.rs`), both in
 release and from seeds no earlier night used, and the E2E suite five times on Linux and once on Windows.
@@ -2307,6 +2506,9 @@ and published as GitHub releases of this repository by
 `.github/workflows/release.yml`, merging
 `tauri.release.conf.json` so the bundler signs the updater files with the
 release key.
+Its prepare job refuses a tag unless `check`, `windows-tests`,
+`e2e / linux` and `e2e / windows` passed on its commit; a flaky E2E run
+is re-run before tagging, and installers still do not wait for E2E.
 Its build job waits for Jakub's approval (the `release` environment's
 required reviewer), since the workflow file comes from the tagged commit. It runs no action from another repository, and publishes only
 updates that verify against the public key in the built commit for the
@@ -2371,7 +2573,7 @@ them.
 | Results: what each question gave whom, joker, penalty for no answer, a question asked again, rounds, hand adjustments, reset; Results tab, CSV export and the print style | `cargo test` (`game_flow`, `quiz-file` sheet; show-sim checks that marks and adjustments add up to every score after every command), `npm test` (`results`), E2E (Results tab, CSV export through the picker), the print style in headless Chromium against the preview | pass; the print dialog itself on Windows and macOS **not tested** |
 | Loudness measurement | `npm test`: a full-scale 997 Hz sine in one channel measures -3.01 LUFS as BS.1770-4 states; gating, channel sum, part, peak limit | pass |
 | Trim and Normalize volume windows, video trim window, background video menu and options, slide video (intro pause, Play video, speed, volume, part, holding with the show, blur and mosaic, replay) | headless Chromium against the preview with generated test media (a song and a test-pattern video, not in the repo) | pass |
-| Game rules under random shows: refused commands change nothing, controls match what the game accepts, scores add up, results only after close, places as the game ranks them (shared on a tie, 1, 1, 3), replay from the journal gives the same game; 1 to 50 buzzers, random quizzes of every slide kind | `crates/show-sim` (`cargo test -p show-sim`: 40 shows on every push; 30 000 and a 3000-step evening nightly); 30 000 shows locally | pass |
+| Game rules under random shows: refused commands change nothing, controls match what the game accepts, scores add up, results only after close, places as the game ranks them (shared on a tie, 1, 1, 3), a name on one buzzer from rules version 10, replay from the journal gives the same game; 1 to 50 buzzers, random quizzes of every slide kind | `crates/show-sim` (`cargo test -p show-sim`: 40 shows on every push; 30 000 and a 3000-step evening nightly); 30 000 shows locally | pass |
 | Crash and resume through the real journal, incl. a torn, zeroed or garbage last line, with the random shows' rule checks after every step | `crash_drill.rs` (40 per push, 10 000 nightly) | pass |
 | The real app end to end: show, crash and resume, every Director and editor button, file picker | `app/e2e` on Linux (WebKitGTK) and Windows (WebView2, no file picker), Linux on every push and five times nightly, Windows on main and once nightly | Linux pass; Windows see the PR's checks |
 | Media through the asset protocol, autoplay of video and sound | needs the installed app on each OS | **not tested** |
@@ -2431,7 +2633,10 @@ change what a replay does.
   channel push; the show thread never waits.
 - The Director's Lights tab (`app/src/director/LightsTab.tsx`, changes as
   pure functions in `lights.ts`) keeps a change 400 ms after the last one
-  and polls the universe for its preview four times a second. Before it
+  and polls the universe for its preview four times a second. A fixture's
+  swatch there is dimmed by a plain dimmer or by a dimmer over a range,
+  read as `look::light` writes it (an inverted range too; a range with no
+  width counts as lit). Before it
   offers to remove a fixture it asks `lights_check_change`, which judges
   the change against the setup kept, as `lights_store` will.
 
@@ -2440,7 +2645,9 @@ change what a replay does.
 Sends a frame every 25 ms (the output's `frame_every`), as fixtures expect
 a steady signal. An output that fails is dropped and opened again a second
 later; the status (`off`, `connected`, `lost` with why) goes to the Director
-as the `lights-status` event. A frame's status and universe are shared
+as the `lights-status` event. An output shows as connected only once its
+first frame was sent, since an Art-Net or sACN socket opens with no
+network at all. A frame's status and universe are shared
 before it is sent, so the preview never lags what fixtures show. Messages
 to OSC and MIDI go out on the same thread as they arrive; each target opens
 and retries on its own. Nothing on the thread looks up a name: network
@@ -2537,6 +2744,11 @@ this.
 | sACN | UDP 5568, multicast 239.255.hi.lo or one host | E1.31 data packet, 638 bytes, priority 100, a CID from the computer's name |
 | SoundSwitch Micro | USB bulk endpoint 0x01 (VID 0x15E4, PID 0x0053) | see 7.5 |
 
+Art-Net broadcast to 255.255.255.255 and sACN multicast leave by the
+system's default route only. On a laptop that is on two networks, type
+the node's address (or, for Art-Net, its network's broadcast address);
+the Lights tab's hints say so, and `docs/hardware-test.md` §8b checks it.
+
 ### 7.5 SoundSwitch Micro DMX Interface
 
 SoundSwitch publishes no protocol. Ours is written, in our own words and
@@ -2555,6 +2767,14 @@ unverified on the hardware, so the Director calls it experimental:
 4. On close, three frames of the setup's dark look, which the lights
    thread sends before it lets the output go (`dark_frames_at_release`).
    The plug-in warms up with frames of zeros.
+
+The release runs on the app's `RunEvent::Exit` (Quit, the Director
+window closed, the app menu) and before an update installs, waiting at
+most 200 ms, and is undone (`Lights::reopen`) if the install fails. Only
+an output that asks for dark frames at release (this one) sends them; the
+others keep their last frame (Jakub's decision of 2026-12-18). While the
+output is let go, the Lights tab shows it as off; it shows as connected
+again once it has been reopened and has sent a frame.
 
 On Windows, libusb opens only a device bound to a driver it supports, such
 as WinUSB (libusb wiki, Windows, <https://github.com/libusb/libusb/wiki/Windows>);

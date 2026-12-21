@@ -62,19 +62,40 @@ export interface FitPart {
  * does. `overflows`: something still does not fit at the floor.
  */
 export function fitInSteps(boxes: readonly FitPart[], screen: FitPart, floor = MIN_FIT): { boxes: number[]; screen: number; overflows: boolean } {
-  const fit = (part: FitPart) => {
-    const scale = fitScale((tried) => {
-      part.set(tried);
-      return part.overflows();
-    }, floor);
-    part.set(scale);
-    return scale;
-  };
+  const fit = (part: FitPart) => fitPart(part, floor);
   screen.set(1);
   boxes.forEach(fit);
   const screenScale = fit(screen);
   const boxScales = boxes.map(fit);
   return { boxes: boxScales, screen: screenScale, overflows: screen.overflows() || boxes.some((box) => box.overflows()) };
+}
+
+/** Draws `part` as large as it fits (`fitScale` down to `floor`) and says at what scale. */
+function fitPart(part: FitPart, floor: number): number {
+  const scale = fitScale((tried) => {
+    part.set(tried);
+    return part.overflows();
+  }, floor);
+  part.set(scale);
+  return scale;
+}
+
+/**
+ * Fits boxes each on its own (a free layout's frames, `FreeSlide`), each
+ * as large as it fits down to `floor`, with their words kept whole
+ * (`keepWhole`), so a box that would fit only by breaking a word is drawn
+ * smaller first. A box that does not fit even at the floor because a word
+ * is too long for it lets that word break (`breakWords`) and is fitted
+ * again, as `fitScreen` does a screen's parts. Says each box's scale.
+ */
+export function fitApart(boxes: readonly FitPart[], keepWhole: (whole: boolean) => void, floor = MIN_FIT): number[] {
+  keepWhole(true);
+  const scales = boxes.map((box) => {
+    const scale = fitPart(box, floor);
+    return box.overflows() && (box.breakWords?.() ?? false) ? fitPart(box, floor) : scale;
+  });
+  keepWhole(false);
+  return scales;
 }
 
 /**
@@ -159,11 +180,11 @@ export function overflowsBox(box: FitBox, parts: readonly BoxPart[] = []): boole
 
 /**
  * Whether a box's content reaches past it at a side by more than
- * `SIDE_OVERHANG` (`overflowsBox`): with words kept whole, a word too long
- * for the box.
+ * `overhang` of its font size (`SIDE_OVERHANG`, `overflowsBox`), and at
+ * least a pixel: with words kept whole, a word too long for the box.
  */
-export function widerThanBox(box: FitBox, parts: readonly BoxPart[] = []): boolean {
-  const side = Math.max(1, SIDE_OVERHANG * box.fontSizePx);
+export function widerThanBox(box: FitBox, parts: readonly BoxPart[] = [], overhang = SIDE_OVERHANG): boolean {
+  const side = Math.max(1, overhang * box.fontSizePx);
   const { clientWidth, paddingLeft = 0, paddingRight = 0 } = box;
   if (parts.length > 0) {
     return parts.some(
@@ -198,6 +219,11 @@ function measured(element: Element): [FitBox, BoxPart[]] {
   return [box, parts];
 }
 
+/** Whether `element`'s content reaches past it at a side by more than `overhang` (`widerThanBox`): with words kept whole, a word too long for it. */
+export function tooWide(element: Element, overhang = SIDE_OVERHANG): boolean {
+  return widerThanBox(...measured(element), overhang);
+}
+
 /** Whether `element`'s content does not fit its box (`overflowsBox`). */
 function tallerThanBox(element: Element): boolean {
   return overflowsBox(...measured(element));
@@ -205,11 +231,11 @@ function tallerThanBox(element: Element): boolean {
 
 /**
  * Lets the words of `elements` that are too long for their box
- * (`widerThanBox`) break while the screen is fitted (slide.css,
+ * (`widerThanBox`, by more than `overhang`) break while the screen is fitted (slide.css,
  * `[data-break-words]`); whether there were any.
  */
-function breakLongWords(elements: readonly Element[]): boolean {
-  const wide = elements.filter((element) => widerThanBox(...measured(element)));
+export function breakLongWords(elements: readonly Element[], overhang = SIDE_OVERHANG): boolean {
+  const wide = elements.filter((element) => tooWide(element, overhang));
   for (const element of wide) element.setAttribute("data-break-words", "");
   return wide.length > 0;
 }

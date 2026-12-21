@@ -96,14 +96,28 @@ function withRight(slide: Slide, right: [number, number][]): Slide {
 const said = { title: "", question: "", answers: [], correct: false, language: "cs" as const, voice: 3, speed: 100 };
 
 describe("answerLine", () => {
-  it("says the answers that give all the points, at their places", () => {
+  it("says the answers that give all the points, at their places among the whole list", () => {
     const q = withRight(question("Kde?", ["Brno", " Praha ", "Ostrava"]), [[1, 100], [2, 50]]);
-    expect(answerLine(q, settings)).toEqual({ ...said, answers: ["", "Praha", ""], correct: true });
+    expect(answerLine(q, settings)).toEqual({ ...said, question: "Kde?", answers: ["Brno", "Praha", "Ostrava"], right: [1], correct: true });
+  });
+
+  it("sends the question as read, so that the voice reads the answers as the question's clip does", () => {
+    const q = withRight(question("V kolik začíná koncert?", ["19.30", "20.15", "21.00"]), [[1, 100]]);
+    expect(answerLine(q, settings)?.question).toBe("V kolik začíná koncert?");
+    expect(answerLine({ ...q, readAs: " Kdy začíná koncert? " } as Slide, settings)?.question).toBe("Kdy začíná koncert?");
+  });
+
+  it("sends the whole list, so that an answer typed with its letter or of a letter series reads as among the others", () => {
+    const lettered = withRight(question("Kde?", ["A. Praha", "B. Brno", "C. Ostrava"]), [[1, 100]]);
+    expect(answerLine(lettered, settings)).toMatchObject({ answers: ["A. Praha", "B. Brno", "C. Ostrava"], right: [1] });
+    const series = withRight(question("Která?", ["Série M", "Série X", "Série Z"]), [[1, 100]]);
+    expect(answerLine(series, settings)).toMatchObject({ answers: ["Série M", "Série X", "Série Z"], right: [1] });
   });
 
   it("says every right answer when none gives all the points, and nothing without one", () => {
     const q = withRight(question("Kde?", ["Brno", "Praha"]), [[0, 50], [1, 30]]);
     expect(answerLine(q, settings)?.answers).toEqual(["Brno", "Praha"]);
+    expect(answerLine(q, settings)?.right).toEqual([0, 1]);
     expect(answerLine(question("Kde?", ["Brno"]), settings)).toBeNull();
     expect(answerLine(withRight(question("Kdo?", []), [[0, 100]]), settings)).toBeNull();
     expect(answerLine(billboard("Kolo", ""), settings)).toBeNull();
@@ -149,7 +163,7 @@ describe("infoLine", () => {
 
   it("says a right answer that is only a sign the voice says in words", () => {
     const signs = withRight(question("Znak?", ["%", "§"]), [[0, 100]]);
-    expect(answerLine(signs, settings)?.answers).toEqual(["%", ""]);
+    expect(answerLine(signs, settings)).toMatchObject({ answers: ["%", "§"], right: [0] });
     expect(answerLine(withRight(question("Znak?", ["?", "§"]), [[0, 100]]), settings)).toBeNull();
   });
 });
@@ -163,7 +177,7 @@ describe("showReading", () => {
     expect(at({ phase: "question", step: "ready" })).toEqual({ kind: "question", line: { ...said, question: "Kde?" } });
     expect(at({ phase: "question", step: "running", clock: {} } as GameView["phase"])?.kind).toBe("question");
     expect(at({ phase: "question", step: "closed" })).toBeNull();
-    expect(at({ phase: "question", step: "revealed", winner: null })).toEqual({ kind: "answer", line: { ...said, answers: ["", "Praha"], correct: true } });
+    expect(at({ phase: "question", step: "revealed", winner: null })).toEqual({ kind: "answer", line: { ...said, question: "Kde?", answers: ["Brno", "Praha"], right: [1], correct: true } });
   });
 
   it("reads info slides, each part only while switched on", () => {
@@ -220,6 +234,11 @@ describe("lineText", () => {
     expect(lineText({ ...said, answers: ["", " "], correct: true })).toBe("");
   });
 
+  it("says only the right answers of a line that sends the whole list", () => {
+    expect(lineText({ ...said, question: "Kde?", answers: ["Brno", "Praha", "Ostrava"], right: [1], correct: true })).toBe("Správná odpověď je za Bé. Praha.");
+    expect(lineText({ ...said, question: "Kde?", answers: ["Brno", "Praha", "Ostrava"], right: [0, 2], correct: true })).toBe("Správné odpovědi jsou: Á: Brno. Cé: Ostrava.");
+  });
+
   it("joins the title, the question and the answers a system voice reads instead", () => {
     expect(lineText({ ...said, title: "Kolo 2", question: "Kde?", answers: ["Brno", "", "Praha"] })).toBe("Kolo 2. Kde? Brno. Praha.");
     expect(lineText({ ...said, question: "Hlavní město –", answers: ["Brno,", "Řekl „Ahoj!“", "x;"] })).toBe("Hlavní město. Brno. Řekl „Ahoj!“ x;");
@@ -239,7 +258,7 @@ describe("showLines", () => {
     ]);
     expect(showLines(quiz, { ...switches, readAloud: "off", readCorrectAnswer: true, readInfoSlides: true })).toEqual([
       { ...said, title: "Kolo 1" },
-      { ...said, answers: ["Já"], correct: true },
+      { ...said, question: "Kdo?", answers: ["Já"], right: [0], correct: true },
       { ...said, question: "Proto." },
     ]);
     expect(voiceLine(question("  ", []), settings)).toBeNull();
@@ -254,11 +273,11 @@ describe("the pronunciation list", () => {
   it("applies to every line the voice reads: questions, read-as texts, answers, right answers and info slides", () => {
     expect(voiceLine(film, settings, "questionAndAnswers", dictionary)?.answers).toEqual(["Koneri", "Moore"]);
     expect(voiceLine({ ...film, readAs: "Kdo je Connery?" } as Slide, settings, "question", dictionary)?.question).toBe("Kdo je Koneri?");
-    expect(answerLine(film, settings, dictionary)?.answers).toEqual(["Koneri", ""]);
+    expect(answerLine(film, settings, dictionary)?.answers).toEqual(["Koneri", "Moore"]);
     expect(infoLine(billboard("Bond", "Sean Connery"), settings, dictionary)).toEqual({ ...said, title: "Bont", question: "Sean Koneri" });
     const view = { slide: film, settings, readAloud: "question", readCorrectAnswer: true, readInfoSlides: true, pronunciations: dictionary };
     expect(showReading({ ...view, phase: { phase: "question", step: "ready" } } as unknown as GameView)?.line.question).toBe("Kdo hrál Bonda po Connerym?");
-    expect(showReading({ ...view, phase: { phase: "question", step: "revealed", winner: null } } as unknown as GameView)?.line.answers).toEqual(["Koneri", ""]);
+    expect(showReading({ ...view, phase: { phase: "question", step: "revealed", winner: null } } as unknown as GameView)?.line.answers).toEqual(["Koneri", "Moore"]);
     expect(lineText(answerLine(film, settings, dictionary)!)).toBe("Správná odpověď je za Á. Koneri.");
   });
 
@@ -334,6 +353,14 @@ describe("soundsItself", () => {
     expect(soundsItself(slide({ video: video(false) }))).toBe(false);
     expect(soundsItself(slide({ video: video(true, true) }))).toBe(false);
   });
+
+  it("counts a background video with its sound on, as a slide video with sound", () => {
+    const background = { file: "media/ambience.mp4", repeat: true, muted: false, sync: false };
+    expect(soundsItself(slide({ background }))).toBe(true);
+    expect(soundsItself(slide({ background: { ...background, sync: true } }))).toBe(true);
+    expect(soundsItself(slide({ background: { ...background, muted: true } }))).toBe(false);
+    expect(soundsItself(slide({ background: { ...background, file: "media/hall.jpg" } }))).toBe(false);
+  });
 });
 
 describe("soundsAtAnswer", () => {
@@ -354,13 +381,27 @@ describe("soundsAtAnswer", () => {
     expect(soundsAtAnswer(slide({ video: video({ repeat: true }) }), false)).toBe(true);
     expect(soundsAtAnswer(slide({ video: video({ replay, muted: true }) }), false)).toBe(false);
   });
+
+  it("leaves it to be read when asked under a heard background video that repeats and plays on after the question", () => {
+    const background = { file: "media/ambience.mp4", repeat: true, muted: false, sync: false };
+    expect(soundsAtAnswer(slide({ background }), false)).toBe(true);
+    // A synced one pauses once the question is over, and one that does not repeat has ended, as a slide video's.
+    expect(soundsAtAnswer(slide({ background: { ...background, sync: true } }), false)).toBe(false);
+    expect(soundsAtAnswer(slide({ background: { ...background, repeat: false } }), false)).toBe(false);
+    expect(soundsAtAnswer(slide({ background: { ...background, muted: true } }), false)).toBe(false);
+  });
 });
 
 describe("readingTapped", () => {
-  it("turns answers on from off or from the question alone, and everything off from there", () => {
+  it("turns the question with its answers on from off, and everything off from there", () => {
     expect(readingTapped("off")).toBe("questionAndAnswers");
-    expect(readingTapped("question")).toBe("questionAndAnswers");
     expect(readingTapped("questionAndAnswers")).toBe("off");
+  });
+
+  it("switches a lit switch off when the show reads the question alone, not adding the answers", () => {
+    expect(readingTapped("question")).toBe("off");
+    // Two taps still reach the answers of a quiz that reads the question alone.
+    expect(readingTapped(readingTapped("question"))).toBe("questionAndAnswers");
   });
 });
 

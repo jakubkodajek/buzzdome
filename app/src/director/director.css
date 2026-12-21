@@ -1670,6 +1670,10 @@
   --tone: var(--good);
 }
 
+.receiver-state.warn {
+  --tone: var(--warn);
+}
+
 .receiver-state.error {
   --tone: var(--bad);
 }

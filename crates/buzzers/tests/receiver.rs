@@ -710,6 +710,41 @@ fn a_press_just_before_a_round_begins_does_not_hide_the_first_one_in_it() {
 }
 
 #[test]
+fn a_round_whose_start_was_not_saved_counts_from_the_start_tried_again() {
+    let backend = FakeBackend::default();
+    let (handle, rx) = start_303s(&backend, ReceiverConfig { timer_window: Duration::from_millis(20), ..config() });
+    set_mode_now(&handle, &backend, &rx, BuzzerMode::Off);
+    // The app gives the round's mode before it saves the step, and puts the
+    // mode before back when saving fails (no light changed meanwhile)...
+    handle.set_mode(BuzzerMode::FastestFinger);
+    set_mode_now(&handle, &backend, &rx, BuzzerMode::Off);
+    round_runs_for(300);
+    // ...and the step tried again, saved, starts the round and lights the buzzers ready.
+    set_mode_now(&handle, &backend, &rx, BuzzerMode::FastestFinger);
+    round_runs_for(100);
+    backend.0.lock().unwrap().inbox.push_back(buzz_303s(4, 100));
+    let ReceiverEvent::Press { press, .. } = wait_for(&rx, |e| matches!(e, ReceiverEvent::Press { .. })) else { unreachable!() };
+    assert_eq!(press, Press::timed(4, Button::Big, 100));
+    handle.shutdown();
+}
+
+#[test]
+fn a_round_left_only_after_its_step_is_saved_keeps_its_buzzes() {
+    let backend = FakeBackend::default();
+    let (handle, rx) = start_303s(&backend, ReceiverConfig { timer_window: Duration::from_millis(20), ..config() });
+    // The round runs; a step out of it (Right, End question) that is not
+    // saved tells the buzzers nothing, so the round goes on as it was.
+    set_mode_now(&handle, &backend, &rx, BuzzerMode::FastestFinger);
+    round_runs_for(400);
+    set_mode_now(&handle, &backend, &rx, BuzzerMode::Buzzed);
+    // Its buzzers' timers count from the ready light at its start.
+    backend.0.lock().unwrap().inbox.push_back(buzz_303s(4, 400));
+    let ReceiverEvent::Press { press, .. } = wait_for(&rx, |e| matches!(e, ReceiverEvent::Press { .. })) else { unreachable!() };
+    assert_eq!(press, Press::timed(4, Button::Big, 400));
+    handle.shutdown();
+}
+
+#[test]
 fn a_press_made_dark_and_read_as_the_round_begins_is_dropped() {
     let backend = FakeBackend::default();
     // A long read that returns as soon as a report comes: the mode comes

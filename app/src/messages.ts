@@ -279,7 +279,7 @@ function errorWords(t: Translate, error: Exclude<AppError, { code: "file" }>): s
 }
 
 /** Problems worded with their own parameters, see `problemText`. */
-type ProblemApart = "media" | "categoryMedia" | "soundMedia" | "welcomeMedia" | "volume" | "partEmpty" | "replayNotOnQuestion" | "answerEmpty" | "textTooLong" | "answerTooLong";
+type ProblemApart = "valueUnread" | "media" | "categoryMedia" | "soundMedia" | "welcomeMedia" | "volume" | "partEmpty" | "replayNotOnQuestion" | "answerEmpty" | "textTooLong" | "answerTooLong";
 
 const PROBLEM_KEYS: Record<Exclude<Problem["code"], ProblemApart>, StringKey> = {
   duplicateSlideId: "problemDuplicateSlideId",
@@ -298,7 +298,8 @@ const PROBLEM_KEYS: Record<Exclude<Problem["code"], ProblemApart>, StringKey> = 
   styleUnread: "problemStyleUnread",
   categoryStyleUnread: "problemCategoryStyleUnread",
   themeUnread: "problemThemeUnread",
-  valueUnread: "problemValueUnread",
+  listUnread: "problemListUnread",
+  valueLeftOut: "problemValueLeftOut",
   unknownCategory: "problemUnknownCategory",
   duplicateCategoryId: "problemDuplicateCategoryId",
   categoryIdInvalid: "problemCategoryIdInvalid",
@@ -377,6 +378,11 @@ export function problemText(t: Translate, problem: Problem): string {
       return t(problem.media === "audio" ? "problemSoundPartEmpty" : "problemVideoPartEmpty");
     case "replayNotOnQuestion":
       return t(problem.media === "audio" ? "problemSoundReplayNotOnQuestion" : "problemVideoReplayNotOnQuestion");
+    // An entry of the pronunciation list that does not read is left out, and no default takes its place.
+    case "valueUnread": {
+      const entry = /^pronunciations\.(\d+)$/.exec(problem.path);
+      return entry ? t("problemPronunciationUnread", { n: Number(entry[1]) + 1 }) : t("problemValueUnread", { path: problem.path });
+    }
     default:
       return t(PROBLEM_KEYS[problem.code], params(problem));
   }
@@ -514,6 +520,23 @@ export function colourClashText(t: Translate, clash: ColourClash): string {
 /** Whether the receiver has yet to answer its set-up: shown as still being looked for, not as connected. */
 export function awaitsAnswer(protocol: ProtocolKind): boolean {
   return protocol.type === "enjoy303s" && !protocol.answered;
+}
+
+/** Whether the protocol turns the receiver's reports into presses: not raw reports only, nor learned with no button. */
+export function readsButtons(protocol: ProtocolKind): boolean {
+  if (protocol.type === "rawOnly") return false;
+  return protocol.type !== "learned" || protocol.buttons > 0;
+}
+
+/**
+ * What a connected receiver hears through `protocol`, the one call the
+ * status line, the status bar and the check before a show decide by:
+ * still waiting for its set-up's answer, no button (a device chosen by
+ * mistake, say), or the buzzers.
+ */
+export function connectedHearing(protocol: ProtocolKind): "awaiting" | "noButtons" | "hears" {
+  if (awaitsAnswer(protocol)) return "awaiting";
+  return readsButtons(protocol) ? "hears" : "noButtons";
 }
 
 

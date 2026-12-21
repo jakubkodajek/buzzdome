@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, test } from "vitest";
 import { App, APP, dataFolder, t, waitFor } from "./harness";
+import { assertTestMachine } from "./machine";
 
 const WINDOWS = process.platform === "win32";
 const DEMO = fileURLToPath(new URL("../../samples/demo-quiz.json", import.meta.url));
@@ -81,10 +82,16 @@ class McpClient {
 }
 
 let app: App | null = null;
+/** On Windows, the machine's own AI settings as they were before the tests, which put them back. */
+let keptSettings: Buffer | null = null;
 
 afterAll(async () => {
   await app?.quit();
   app?.forget();
+  if (keptSettings) {
+    mkdirSync(dirname(SETTINGS), { recursive: true });
+    writeFileSync(SETTINGS, keptSettings);
+  }
 });
 
 describe("AI assistants write quizzes", () => {
@@ -92,6 +99,9 @@ describe("AI assistants write quizzes", () => {
   const file = join(work, "Demo.quiz");
 
   test("the app as an MCP server gives the quizmaster's instructions and writes, checks and saves a quiz file, only in its folder", async () => {
+    // This test writes the app's settings without starting the app (`App.launch` checks too): on Windows they are the machine's own.
+    assertTestMachine();
+    if (WINDOWS && existsSync(SETTINGS)) keptSettings = readFileSync(SETTINGS);
     // The quizmaster chose the folder and wrote instructions in the app (File › AI assistants).
     mkdirSync(dirname(SETTINGS), { recursive: true });
     writeFileSync(SETTINGS, JSON.stringify({ folder: work, instructions: "Two rounds of five questions." }));

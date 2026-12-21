@@ -14,7 +14,8 @@
 // Windows: the app finds its folders through the OS, not the environment, so
 // tests use the real app data folders (design.md, section 3) and wipe them
 // between tests. They therefore run only on a throwaway GitHub-hosted CI
-// machine, never on the event laptop or a self-hosted runner. Needs `tauri-driver` on PATH
+// machine, never on the event laptop or a self-hosted runner: every test
+// file checks that first (machine.ts, setup.ts). Needs `tauri-driver` on PATH
 // and the msedgedriver matching WebView2 named by NATIVE_DRIVER. The file
 // picker test is Linux only.
 //
@@ -30,8 +31,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { translator, type StringKey } from "../src/i18n";
-import { STEP_PAUSE_MS } from "../src/step-guard";
+import { FIRST_STEP_PAUSE_MS, STEP_PAUSE_MS } from "../src/step-guard";
 import type { GameView } from "../src/types";
+import { assertTestMachine } from "./machine";
 import { Session, WebDriverError, type ElementRef } from "./webdriver";
 
 /** The app's own words for a string key, in the UI's default language. */
@@ -153,9 +155,7 @@ export class App {
 
   /** Starts the app on `data` (a fresh folder unless given) and waits for the Director. */
   static async launch(data = dataFolder()): Promise<App> {
-    // Self-hosted runners set GITHUB_ACTIONS too, so ask for a GitHub-hosted (throwaway) one.
-    if (WINDOWS && (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted")) throw new Error("on Windows the E2E tests use the real app data, so they run only on GitHub-hosted CI machines (harness.ts header)");
-    if (!WINDOWS && process.platform !== "linux") throw new Error("the E2E tests run on Linux and, on CI, Windows (harness.ts header)");
+    assertTestMachine();
     // A test's first launch starts from empty app data; a later one on the same folder resumes from it.
     if (!App.launched.has(data)) wipeWindowsData();
     App.launched.add(data);
@@ -368,18 +368,24 @@ export class App {
    * Waits until the Director shows the show's current step, then for the
    * step pause: the guard counts the pause from when the window shows a step
    * (`StepGuard.shown`), which on a busy machine can be well after the
-   * backend took it. Before a step that does not come from the Director's
-   * buttons or keys too, such as a key of the receiver's remote.
+   * backend took it, and holds a show's first step longer
+   * (`FIRST_STEP_PAUSE_MS`, the Director's `data-first-step`). Before a step
+   * that does not come from the Director's buttons or keys too, such as a
+   * key of the receiver's remote.
    */
   async stepPause(): Promise<void> {
     const view = await this.view();
+    let first = false;
     if (view) {
       await waitFor(`the Director to show step ${view.stepNo}`, async () => {
-        const shown = await this.page.execute<string | null>("return document.querySelector('.director')?.dataset.step ?? null;");
-        return shown !== null && Number(shown) >= view.stepNo;
+        const shown = await this.page.execute<{ step: string | null; first: boolean }>(
+          "const director = document.querySelector('.director'); return { step: director?.dataset.step ?? null, first: director?.dataset.firstStep !== undefined };",
+        );
+        first = shown.first;
+        return shown.step !== null && Number(shown.step) >= view.stepNo;
       });
     }
-    await sleep(STEP_PAUSE_MS + 100);
+    await sleep((first ? FIRST_STEP_PAUSE_MS : STEP_PAUSE_MS) + 100);
   }
 
   /**
@@ -467,13 +473,17 @@ export class App {
    * quizmaster would, except those whose text or title holds the words of
    * one of `skip`. After each click the Director must still
    * render, log no error and the backend must still answer. Gives what was
-   * clicked, by label.
+   * clicked, by label. Fails when nothing shown matches `scope`: a scope
+   * that no longer matches (a class renamed) would otherwise pass without a
+   * click. A scope that is there may hold no button to press.
    */
   async clickEverything(scope: string, skip: (StringKey | { text: string })[] = []): Promise<string[]> {
     const skipped = skip.map((label) => (typeof label === "string" ? t(label) : label.text));
     const clicked = new Set<string>();
     // A button drawn anew while the driver lists or reads it (the Receiver tab's list of buzzers heard).
     const redrawn = (error: unknown) => error instanceof WebDriverError && error.error === "stale element reference";
+    // A scope may hold no button (a tab with only a hint), but it must be there.
+    await waitFor(`the scope ${scope} of the button crawl`, async () => (await this.count(scope)) > 0);
     for (let round = 0; round < 300; round++) {
       let target: { element: ElementRef; label: string } | null = null;
       // A button this round could not read, which the next round lists again.

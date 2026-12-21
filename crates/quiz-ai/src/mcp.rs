@@ -430,7 +430,8 @@ const TOOLS: [Tool; 13] = [
         description: "Changes the quiz.json of a quiz folder as the quizmaster asks, the way Buzzdome's editor does, without writing \
                       the whole quiz again: adds, edits, deletes and moves slides of every type, and changes the quiz's title, theme, \
                       settings, sounds, welcome screen, categories and pronunciation list. A list (categories, pronunciations) given in \
-                      \"set\" is the whole list as it is to be, so read_quiz first; single entries of the pronunciation list change \
+                      \"set\" is the whole list as it is to be, so read_quiz first (a value that is no list, as a slide's \"layout\" that is \
+                      no list, is left out and named in leftOut: the list stays as it is); single entries of the pronunciation list change \
                       with \"addPronunciations\" ([{\"word\":..,\"sayAs\":..}]: each replaces the entry of its word, else is added) \
                       and \"removePronunciations\" ([word, ...]). A word is the same in small or capital letters, but one of one \
                       letter or all in capitals only as written (\"NATO\" is not \"nato\"); an entry past 200, longer than 80 characters, \
@@ -443,7 +444,8 @@ const TOOLS: [Tool; 13] = [
                       Slides and fields are written as quiz_format describes them. It returns how many changes were made, how many \
                       could not be read and were left out, and the check of the changed quiz; its leftOut names values quiz.json had \
                       that the app cannot read, which the rewritten quiz.json no longer has, and values the changes wrote that it could \
-                      not read (out of range, say), which were left out or brought into range.",
+                      not read (out of range, say), which were left out or brought into range; a slide added is named by its id in quiz.json. \
+                      When no change is left to write, quiz.json stays as it is and the reply has only leftOut, naming why.",
         read_only: false,
         input: || {
             let changes = crate::quiz_edits::edits_schema()["properties"]["changes"].clone();
@@ -467,14 +469,19 @@ const TOOLS: [Tool; 13] = [
             let made = written - resolved.left_out;
             let told = format!("Made {made} of {written} changes; {} could not be read and were left out.", resolved.left_out);
             if resolved.changes.is_empty() {
-                // Nothing to write: quiz.json stays as it is.
-                return Ok(vec![text_block(&told)]);
+                // Nothing to write: quiz.json stays as it is, and what was left out is named.
+                let mut content = vec![text_block(&told)];
+                if !resolved.dropped.is_empty() {
+                    content.extend(json_block(&json!({ "leftOut": workbench::dropped_words(&resolved.dropped) })));
+                }
+                return Ok(content);
             }
-            let changed = crate::quiz_edits::apply(&quiz, &resolved.changes);
+            // A slide added is named by the id quiz.json gives it.
+            let (changed, written_dropped) = crate::quiz_edits::apply_resolved(&quiz, &resolved);
             let json = serde_json::to_string_pretty(&changed).expect("a quiz serializes");
             let mut check = workbench::write_quiz(&folder, &json).map_err(worded)?;
             // What the file had that did not read, then what the changes wrote that did not.
-            check.left_out.splice(0..0, workbench::dropped_words(&dropped).into_iter().chain(workbench::dropped_words(&resolved.dropped)));
+            check.left_out.splice(0..0, workbench::dropped_words(&dropped).into_iter().chain(workbench::dropped_words(&written_dropped)));
             let mut content = vec![text_block(&told)];
             content.extend(checked(&noted(check, args.context), "The quiz is ready: save_quiz_file makes the .quiz file."));
             Ok(content)
@@ -790,6 +797,55 @@ mod tests {
             ]),
             "{}",
             text(&replies[1])
+        );
+    }
+
+    #[test]
+    fn left_out_names_an_added_slide_by_its_id_in_quiz_json_and_a_list_that_is_no_list_keeps_the_list() {
+        let dir = scratch("mcp-left-out-named");
+        let folder = dir.join("quiz");
+        let mut quiz: Value = serde_json::from_str(&quiz_with_picture("")).unwrap();
+        quiz["pronunciations"] = json!([{ "word": "Connery", "sayAs": "Koneri" }, { "word": "Goethe", "sayAs": "Gete" }]);
+        let changes = json!([
+            { "action": "add", "after": 3, "slides": [{ "type": "billboard", "title": "Bonus", "style": { "headline": { "size": 999 } } }] },
+            { "action": "quiz", "set": { "title": "Towns", "pronunciations": { "word": "Dvořák", "sayAs": "Dvorzhak" } } },
+        ]);
+        let replies = session(&[&dir], &[call_tool(1, "write_quiz", json!({ "folder": folder, "quiz": quiz })), call_tool(2, "change_quiz", json!({ "folder": folder, "changes": changes }))]);
+        let written: Value = serde_json::from_str(&crate::workbench::read_quiz(&folder).unwrap()).unwrap();
+        assert_eq!(written["title"], "Towns");
+        assert_eq!(written["pronunciations"], quiz["pronunciations"], "the list stays");
+        let added = written["slides"][3]["id"].as_str().unwrap().to_string();
+        assert_eq!(written["slides"][3]["title"], "Bonus");
+        let check = replies[1]["result"]["content"].as_array().unwrap().iter().find_map(|c| c["text"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok())).unwrap();
+        assert_eq!(
+            check["leftOut"],
+            json!([
+                format!("slide {added}: the style value style.headline cannot be read"),
+                "the value pronunciations is no list, so it was left out and the list stays as it is; addPronunciations and removePronunciations change single entries"
+            ]),
+            "{}",
+            text(&replies[1])
+        );
+    }
+
+    #[test]
+    fn a_change_that_is_only_left_out_names_why_and_leaves_the_quiz_as_it_was() {
+        let dir = scratch("mcp-left-out-alone");
+        let folder = dir.join("quiz");
+        let mut quiz: Value = serde_json::from_str(&quiz_with_picture("")).unwrap();
+        quiz["pronunciations"] = json!([{ "word": "Connery", "sayAs": "Koneri" }]);
+        let changes = json!([{ "action": "quiz", "set": { "pronunciations": { "word": "Dvořák", "sayAs": "Dvorzhak" } } }]);
+        session(&[&dir], &[call_tool(1, "write_quiz", json!({ "folder": folder, "quiz": quiz }))]);
+        let before = crate::workbench::read_quiz(&folder).unwrap();
+        let replies = session(&[&dir], &[call_tool(1, "change_quiz", json!({ "folder": folder, "changes": changes }))]);
+        assert_eq!(crate::workbench::read_quiz(&folder).unwrap(), before, "nothing is written");
+        assert!(text(&replies[0]).contains("Made 0 of 1 changes; 1 could not be read"), "{}", text(&replies[0]));
+        let told = replies[0]["result"]["content"].as_array().unwrap().iter().find_map(|c| c["text"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()));
+        assert_eq!(
+            told.map(|told| told["leftOut"].clone()),
+            Some(json!(["the value pronunciations is no list, so it was left out and the list stays as it is; addPronunciations and removePronunciations change single entries"])),
+            "{}",
+            text(&replies[0])
         );
     }
 

@@ -728,6 +728,16 @@ pub enum Problem {
     /// `settings.jokers` or `timeLimit`.
     #[error("the value {path} cannot be read as written, so the default or the nearest value allowed applies")]
     ValueUnread { path: String },
+    /// Only where an AI change is made: a list of the quiz (`categories`,
+    /// `pronunciations`) written as something else, one entry or a text,
+    /// left out, so the list stays as it is.
+    #[error("the value {path} is no list, so it was left out and the list stays as it is{}", list_hint(path))]
+    ListUnread { path: String },
+    /// Only where an AI change is made: a value of the quiz the change
+    /// wrote that the quiz cannot take (a theme the app does not have, a
+    /// value of the wrong kind), left out, so the quiz keeps the one it has.
+    #[error("the value {path} as written is not one the quiz takes, so it was left out and the quiz keeps the one it has")]
+    ValueLeftOut { path: String },
     /// On a slide whose category the quiz does not have; in
     /// `ReadQuiz::dropped`, the slide read without it.
     #[error("the slide's category is not in the quiz")]
@@ -794,6 +804,16 @@ pub enum Problem {
     /// Answer `answer` (from 0) of a question has more than `max` characters.
     #[error("answer {answer} has more than {max} characters")]
     AnswerTooLong { answer: usize, max: usize },
+}
+
+/// What `Problem::ListUnread` adds for the list `path`: how single entries
+/// of the pronunciation list change without writing the whole list.
+fn list_hint(path: &str) -> &'static str {
+    if path == "pronunciations" {
+        "; addPronunciations and removePronunciations change single entries"
+    } else {
+        ""
+    }
 }
 
 impl Problem {
@@ -1017,7 +1037,16 @@ impl Quiz {
     pub fn read_value(mut value: serde_json::Value) -> Result<ReadQuiz, QuizJsonError> {
         use serde_json::Value;
         let syntax = |e: serde_json::Error| QuizJsonError::Syntax(e.to_string());
-        let version = value.get("schemaVersion").and_then(Value::as_u64).unwrap_or(0);
+        // A whole number from 1: any other would read as no version, and
+        // migrating it as the oldest would take every right answer away.
+        let version = match value.get("schemaVersion") {
+            None if value.is_object() => return Err(QuizJsonError::Syntax("missing field `schemaVersion`".to_owned())),
+            None => 0,
+            Some(written) => match written.as_u64() {
+                Some(version) if version >= 1 => version,
+                _ => return Err(QuizJsonError::Syntax(format!("schemaVersion {written} is not a version: a whole number from 1"))),
+            },
+        };
         if version > u64::from(SCHEMA_VERSION) {
             let found = u32::try_from(version).unwrap_or(u32::MAX);
             return Err(QuizJsonError::NewerSchema { found, supported: SCHEMA_VERSION });
@@ -1063,9 +1092,11 @@ impl Quiz {
             if written_items > slide.layout.as_ref().map_or(0, Vec::len) {
                 found(Problem::LayoutItemUnread);
             }
-            // A text box's own style, as a slide's: each object read in its place when none was left out.
+            // A text box's own style, as a slide's: each object read by its place in the file,
+            // those that did not read being left out of the layout.
             if let (Some(Value::Array(items)), Some(read)) = (written_layout, slide.layout.as_ref()) {
-                for (index, (written, item)) in items.iter().zip(read).enumerate().filter(|_| items.len() == read.len()) {
+                let kept = items.iter().enumerate().filter(|(_, item)| crate::layout::lenient_items::reads(item));
+                for ((index, written), item) in kept.zip(read) {
                     if let crate::layout::ItemContent::Text { style, .. } = &item.content {
                         let read = serde_json::to_value(style).expect("a style serializes");
                         let mut paths = Vec::new();
@@ -1452,6 +1483,23 @@ mod tests {
             Err(QuizJsonError::NewerSchema { found: 99, supported: SCHEMA_VERSION })
         );
         assert!(matches!(Quiz::from_json("{"), Err(QuizJsonError::Syntax(_))));
+    }
+
+    #[test]
+    fn a_schema_version_that_is_no_version_does_not_open_rather_than_lose_the_answers() {
+        let slides = r#"[{"id": "q", "type": "question", "mode": "everyone", "text": "?", "answers": ["a", "b"], "correct": [{"answer": 1, "share": 100}]}]"#;
+        for version in ["0", "5.5", "-1", "\"6\"", "null"] {
+            let json = format!(r#"{{"schemaVersion": {version}, "title": "x", "slides": {slides}}}"#);
+            let read = Quiz::read_json(&json);
+            assert!(matches!(read, Err(QuizJsonError::Syntax(ref message)) if message.contains("schemaVersion")), "{version}: {read:?}");
+        }
+        // A quiz without a version is no quiz file either.
+        let missing = Quiz::read_json(&format!(r#"{{"title": "x", "slides": {slides}}}"#));
+        assert!(matches!(missing, Err(QuizJsonError::Syntax(ref message)) if message.contains("schemaVersion")), "{missing:?}");
+        // Version 1 is the oldest, and its `correct` is one index.
+        let oldest = Quiz::read_json(r#"{"schemaVersion": 1, "title": "x", "slides": [{"id": "q", "type": "question", "mode": "everyone", "text": "?", "answers": ["a", "b"], "correct": 1}]}"#).unwrap();
+        let SlideContent::Question(question) = &oldest.quiz.slides[0].content else { unreachable!() };
+        assert_eq!((question.correct.len(), oldest.dropped), (1, Vec::new()));
     }
 
     /// The problems `validate` finds in these slides.
@@ -2131,6 +2179,19 @@ mod tests {
         assert_eq!(read.dropped, [ValidationError::on_slide(String::from("b"), Problem::StyleUnread { path: "layout.0.style.size".into() })]);
         let ItemContent::Text { style, .. } = &read.quiz.slides[0].layout.as_ref().unwrap()[0].content else { panic!("a text box") };
         assert_eq!(style.bold, Some(true), "the rest of its style is kept");
+    }
+
+    #[test]
+    fn a_text_boxs_style_is_said_by_its_place_also_when_another_object_does_not_read() {
+        let text = |style: serde_json::Value| json!({ "kind": "text", "text": "a", "style": style, "x": 0, "y": 0, "w": 100, "h": 100 });
+        let shape = json!({ "kind": "shape", "x": 0, "y": 0, "w": 100, "h": 100 });
+        let boxes = json!([text(json!({ "bold": true })), shape, text(json!({ "color": "red", "italic": true }))]);
+        let read = Quiz::read_json(&laid_out(boxes).to_string()).unwrap();
+        let on_b = |problem| ValidationError::on_slide(String::from("b"), problem);
+        assert_eq!(read.dropped, [on_b(Problem::LayoutItemUnread), on_b(Problem::StyleUnread { path: "layout.2.style.color".into() })]);
+        let items = read.quiz.slides[0].layout.as_ref().unwrap();
+        let ItemContent::Text { style, .. } = &items[1].content else { panic!("a text box") };
+        assert_eq!((items.len(), style.italic), (2, Some(true)));
     }
 
     #[test]

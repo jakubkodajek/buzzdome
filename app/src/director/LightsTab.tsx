@@ -357,6 +357,7 @@ function OutputSection({ output, onChange }: { output: OutputChoice; onChange: (
         <button onClick={find}>{t("lightsFind")}</button>
       </div>
       {output.kind === "artNet" && <p className="muted">{t("lightsArtNetHostHint")}</p>}
+      {output.kind === "sacn" && <p className="muted">{t("lightsSacnHostHint")}</p>}
       {output.kind === "openDmx" && <p className="muted">{t("lightsOpenDmxHint")}</p>}
       {output.kind === "soundSwitch" && <p className="muted">{t("lightsSoundSwitchHint")}</p>}
       {devices && (

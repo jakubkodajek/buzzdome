@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createStepGuard, STEP_PAUSE_MS } from "./step-guard";
+import { createStepGuard, FIRST_STEP_PAUSE_MS, STEP_PAUSE_MS } from "./step-guard";
 import type { Command } from "./types";
 
 /** A guard on a clock the test moves, and the commands it let through. */
@@ -15,7 +15,7 @@ function guarded() {
       seen.push(step);
       return new Promise<void>((resolve) => answers.push(resolve));
     });
-  return { send, sent, seen, answer: () => answers.shift()?.(), wait: (by: number) => (ms += by), shown: (step = 1) => guard.shown(step) };
+  return { send, sent, seen, answer: () => answers.shift()?.(), wait: (by: number) => (ms += by), shown: (step: number | null = 1) => guard.shown(step) };
 }
 
 describe("step guard", () => {
@@ -63,6 +63,39 @@ describe("step guard", () => {
     show.wait(STEP_PAUSE_MS);
     expect(show.send({ type: "next" })).not.toBeNull();
     expect(show.sent).toEqual(["next"]);
+  });
+
+  it("holds a step longer after a show's first view, so a slow double click on Resume does not take the step after it", () => {
+    const show = guarded();
+    // No show on screen, as before Resume is clicked.
+    show.shown(null);
+    show.shown(12);
+    // The second click of a double click, past the usual pause but within the system's double-click time.
+    show.wait(450);
+    expect(show.send({ type: "next" })).toBeNull();
+    show.wait(FIRST_STEP_PAUSE_MS - 450);
+    expect(show.send({ type: "next" })).not.toBeNull();
+    expect(show.sent).toEqual(["next"]);
+  });
+
+  it("holds the first view of every show longer, also of one started after another ended", async () => {
+    const show = guarded();
+    show.shown(null);
+    show.shown(3);
+    show.wait(FIRST_STEP_PAUSE_MS);
+    const step = show.send({ type: "next" });
+    show.shown(4);
+    show.answer();
+    await step;
+    // The show ends, and another one starts.
+    show.shown(null);
+    show.wait(STEP_PAUSE_MS);
+    show.shown(1);
+    show.wait(STEP_PAUSE_MS);
+    expect(show.send({ type: "next" })).toBeNull();
+    show.wait(FIRST_STEP_PAUSE_MS - STEP_PAUSE_MS);
+    expect(show.send({ type: "next" })).not.toBeNull();
+    expect(show.sent).toEqual(["next", "next"]);
   });
 
   it("sends a step with the step on screen, so the show drops it once it took another", async () => {

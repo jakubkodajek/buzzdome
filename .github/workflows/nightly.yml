@@ -4,9 +4,9 @@ name: Nightly
 # random shows with up to 50 buzzers (crates/show-sim), 10 000 crash
 # drills through the real show journal (app/src-tauri/src/crash_drill.rs),
 # and the E2E suite several times over. Each night starts from new seeds; a
-# failure names the seed (SOAK_SEED) that replays it. A scheduled night with
-# no new commit on main is skipped, since runner minutes are paid. Also "Run
-# workflow" in the Actions tab, which always runs.
+# failure names the seed (SOAK_SEED) that replays it. A scheduled night is
+# skipped when main's head has had a night whose soak passed, since runner
+# minutes are paid. Also "Run workflow" in the Actions tab, which always runs.
 on:
   schedule:
     - cron: "30 1 * * *"
@@ -20,23 +20,35 @@ env:
   SOAK_FIRST: ${{ github.run_number }}000000
 
 jobs:
-  # Whether main changed since the last scheduled night.
+  # Whether main's head still needs a night: none whose soak passed has run
+  # on it yet. Not a time window: GitHub starts a scheduled run hours late,
+  # by a different delay each night, so a merge just after one night's start
+  # could fall outside the next night's window and never get a soak.
   changed:
     runs-on: ubuntu-22.04
+    permissions:
+      checks: read # reads main's head's soak runs
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-
       - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log --since='25 hours ago' --format=%H -1)" ]; then
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A night's jobs are check runs of the commit it ran on (GITHUB_SHA, main's head when it started).
+          # A question GitHub does not answer runs the night: minutes are cheaper than a missed soak.
+          passed=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs" -f check_name=soak -X GET \
+            --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length') || passed=0
+          # An empty or unexpected answer runs the night too.
+          if ! [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No commit on main in the last 25 hours; skipping the night."
+            echo "A night's soak has passed on main's head $GITHUB_SHA already; skipping the night."
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 

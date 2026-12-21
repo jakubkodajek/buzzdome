@@ -108,6 +108,26 @@ describe("lights setup", () => {
     expect(fixtureColor(fixture(3, 20, [{ kind: "strobe" }]), slots)).toBeNull();
   });
 
+  it("dims a fixture's colour by a dimmer over a range, as the backend sends it", () => {
+    const slots = new Array<number>(512).fill(0);
+    // At 25 %: the range channel carries the level, the colours go out at full.
+    slots.splice(0, 4, 50, 255, 255, 255);
+    expect(fixtureColor(fixture(1, 1, [{ kind: "dimmerRange", dark: 0, bright: 200 }, ...rgb]), slots)).toBe("rgb(64, 64, 64)");
+    // An inverted range at 10 %: darker as its value rises.
+    slots.splice(9, 4, 230, 255, 0, 0);
+    expect(fixtureColor(fixture(2, 10, [{ kind: "dimmerRange", dark: 255, bright: 0 }, ...rgb]), slots)).toBe("rgb(25, 0, 0)");
+    // A value outside the range is held to its ends.
+    slots.splice(19, 4, 250, 0, 255, 0);
+    expect(fixtureColor(fixture(3, 20, [{ kind: "dimmerRange", dark: 10, bright: 99 }, ...rgb]), slots)).toBe("rgb(0, 255, 0)");
+  });
+
+  it("shows a fixture with only a dimmer over a range as grey at its level, and a range with no width as lit", () => {
+    const slots = new Array<number>(512).fill(0);
+    slots.splice(0, 1, 100);
+    expect(fixtureColor(fixture(1, 1, [{ kind: "dimmerRange", dark: 0, bright: 200 }]), slots)).toBe("rgb(128, 128, 128)");
+    expect(fixtureColor(fixture(2, 10, [{ kind: "dimmerRange", dark: 7, bright: 7 }]), slots)).toBe("rgb(255, 255, 255)");
+  });
+
   it("reads channels typed as address=value and refuses anything else", () => {
     expect(parseChannelValues("100=255, 101=0;7=1")).toEqual([
       { address: 100, value: 255 },

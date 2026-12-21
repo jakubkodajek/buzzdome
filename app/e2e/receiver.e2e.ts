@@ -96,16 +96,17 @@ const info = () => app.invoke<ReceiverInfo>("receiver_info");
 const connected = async () => (await info()).status?.kind === "connected";
 const player = (view: GameView, buzzer: number) => view.players.find((p) => p.buzzer === buzzer);
 /**
+ * Lets a fastest-finger round run for `timer` ms and a little more: the app drops a buzz whose own timer
+ * is longer than the round has run, give or take `ROUND_SLACK_MS`, as one pressed before the round
+ * (crates/buzzers receiver.rs `is_stale`).
+ */
+const roundRuns = (timer: number) => sleep(timer + 100);
+
+/**
  * Waits until `buzzers` light ready. The app sends the receiver thread the round's mode before the
  * lights (lib.rs `light_buzzers`), so from then on it takes the round's presses: one sent as soon as
  * the view says the clock runs can reach it before, in the step before's mode.
  */
-/**
- * Lets a fastest-finger round run for `timer` ms and a little more: the app drops a buzz whose own timer
- * is longer than the round has run, as one pressed before the round (receiver.rs `stale_buzzes`).
- */
-const roundRuns = (timer: number) => sleep(timer + 100);
-
 const buzzersReady = (...buzzers: number[]) =>
   waitFor(`buzzers ${buzzers.join(", ")} ready`, async () => buzzers.every((buzzer) => fake.lights.get(buzzer) === "ready"));
 

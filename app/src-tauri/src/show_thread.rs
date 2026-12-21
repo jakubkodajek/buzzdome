@@ -15,12 +15,12 @@
 
 use crate::error::{AppError, CmdResult};
 use crate::pump::{Pump, Timed};
-use crate::{execute_at, hardware, lock_show, now_ms, off_ui, play_press, retry_recovery, stage_lights, Inner};
+use crate::{check_journal, execute_at, hardware, lock_show, now_ms, off_ui, play_press, retry_recovery, stage_lights, Inner};
 use buzzers::receiver::ReceiverEvent;
 use buzzers::Press;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -28,12 +28,20 @@ use tauri::{AppHandle, Emitter, Manager};
 const TICK: Duration = Duration::from_millis(50);
 /// How often the windows get the running clock (seconds and points on screen).
 const CLOCK_EVENT_EVERY: Duration = Duration::from_millis(250);
+/// How often the thread looks whether the show's journal is still there
+/// (`check_journal`).
+const JOURNAL_CHECK_EVERY: Duration = Duration::from_secs(2);
 /// How long a due command that failed waits before it is tried again.
 const RETRY_DUE_AFTER: Duration = Duration::from_secs(1);
 /// How long the thread may take over one thing before it counts as stuck,
 /// and the commands waiting for it are given up. A journal write takes
 /// milliseconds; one to a disk that does not answer may never finish.
 pub const STUCK_AFTER: Duration = Duration::from_secs(3);
+/// How long the thread may wait for the show state a start or resume holds
+/// on another thread (`Watch::waiting`) before it counts as stuck: that
+/// reads and writes files, which takes longer than one write, but a journal
+/// write that hangs there is told as any other.
+const STUCK_WAITING_AFTER: Duration = Duration::from_secs(STUCK_AFTER.as_secs() * 3);
 /// How often the watchdog, and a command waiting for the thread, look
 /// whether it is stuck.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
@@ -88,7 +96,7 @@ pub fn start(app: &AppHandle, queue: Sender<ShowEvent>, events: Receiver<ShowEve
         .spawn(move || {
             let (app, watch) = (show_app, show_watch);
             let mut pump = Pump::new(events);
-            let mut ticker = Ticker { last_clock_event: Instant::now(), retry: Retry::default(), watch: watch.clone() };
+            let mut ticker = Ticker { last_clock_event: Instant::now(), last_journal_check: Instant::now(), retry: Retry::default(), watch: watch.clone() };
             // The app keeps a sender as long as it runs.
             while pump.once(TICK, now_ms, |event| watch.busy(|| handle(&app, event)), |now| watch.busy(|| ticker.tick(&app, now))) {}
         })
@@ -131,7 +139,7 @@ pub async fn run<T: Send + 'static>(
     job: impl FnOnce(&AppHandle, &mut Inner, u64) -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
     let at_ms = now_ms();
-    let (work, handed) = hand_over(move |app: &AppHandle| job(app, &mut lock_show(app), at_ms));
+    let (work, handed) = hand_over(move |app: &AppHandle| job(app, &mut lock(app), at_ms));
     queue(app, ShowEvent::Job { at_ms, work })?;
     let watch = app.state::<Watch>().inner().clone();
     off_ui(move || match handed.wait(WATCH_EVERY, || watch.stuck(Instant::now())) {
@@ -203,6 +211,18 @@ impl<T> Handed<T> {
     }
 }
 
+/// Takes the show state on the show thread. Starting or resuming a show
+/// holds it on another thread while it reads and writes files, which can
+/// take seconds on a slow disk: the thread waits for that without counting
+/// as stuck until `STUCK_WAITING_AFTER` (`Watch::waiting`), and its own work
+/// is watched from the moment it has the state.
+pub(crate) fn lock(app: &AppHandle) -> MutexGuard<'_, Inner> {
+    match app.try_state::<Watch>() {
+        Some(watch) => watch.waiting(|| lock_show(app)),
+        None => lock_show(app),
+    }
+}
+
 /// Why the running show is not saved now, as the Director was last told
 /// (`NOT_SAVED_EVENT`). Read without the show state, which a write that
 /// hangs holds.
@@ -228,6 +248,8 @@ type Notify = dyn Fn(&Option<AppError>) + Send + Sync;
 struct Watched {
     /// Since when the thread is on what it is doing, if anything.
     busy_since: Option<Instant>,
+    /// Since when that work waits for what another thread holds (`Watch::waiting`).
+    waiting_since: Option<Instant>,
     /// What the Director was last told about saving the show.
     told: Option<AppError>,
 }
@@ -245,7 +267,27 @@ impl Watch {
         done
     }
 
-    /// Whether one thing has held the thread up for `STUCK_AFTER` by `now`.
+    /// Runs `wait`, a wait for what another thread holds, inside `busy`
+    /// work, counted as stuck only after `STUCK_WAITING_AFTER`: the work
+    /// counts again from its end.
+    fn waiting<T>(&self, wait: impl FnOnce() -> T) -> T {
+        let was_busy = {
+            let mut watched = self.watched.lock().unwrap();
+            let was_busy = watched.busy_since.take().is_some();
+            watched.waiting_since = was_busy.then(Instant::now);
+            was_busy
+        };
+        let done = wait();
+        let mut watched = self.watched.lock().unwrap();
+        watched.waiting_since = None;
+        if was_busy {
+            watched.busy_since = Some(Instant::now());
+        }
+        done
+    }
+
+    /// Whether one thing has held the thread up for `STUCK_AFTER` by `now`,
+    /// or a wait for the show state for `STUCK_WAITING_AFTER`.
     fn stuck(&self, now: Instant) -> bool {
         self.watched.lock().unwrap().stuck(now)
     }
@@ -268,7 +310,8 @@ impl Watch {
 
 impl Watched {
     fn stuck(&self, now: Instant) -> bool {
-        self.busy_since.is_some_and(|since| now.saturating_duration_since(since) >= STUCK_AFTER)
+        let held = |since: Option<Instant>, limit: Duration| since.is_some_and(|since| now.saturating_duration_since(since) >= limit);
+        held(self.busy_since, STUCK_AFTER) || held(self.waiting_since, STUCK_WAITING_AFTER)
     }
 
     fn tell(&mut self, problem: Option<AppError>, notify: &Notify) {
@@ -282,6 +325,7 @@ impl Watched {
 /// The show thread's bookkeeping between rounds.
 struct Ticker {
     last_clock_event: Instant,
+    last_journal_check: Instant,
     retry: Retry,
     watch: Watch,
 }
@@ -330,11 +374,12 @@ impl Retry {
 impl Ticker {
     /// Issues a time-driven command due at `now`, such as "time is up", or
     /// a resumed show's recovery that the journal refused (`retry_recovery`),
-    /// or else sends the running clock to the windows now and then. Then tells
-    /// the Director when saving the show starts or stops failing, or no
-    /// longer hangs (`Watch::tell_if_stuck`).
+    /// or else sends the running clock to the windows now and then. Looks
+    /// now and then whether the show's journal is still there
+    /// (`check_journal`). Then tells the Director when saving the show
+    /// starts or stops failing, or no longer hangs (`Watch::tell_if_stuck`).
     fn tick(&mut self, app: &AppHandle, now: u64) {
-        let mut inner = lock_show(app);
+        let mut inner = lock(app);
         match due_now(&inner, now) {
             Some(due) => {
                 if self.retry.may_try(Instant::now()) {
@@ -362,6 +407,10 @@ impl Ticker {
         }
         // The stage lights follow a stage that time changes, such as the last seconds.
         stage_lights::follow(app, inner.game.as_ref(), inner.session.is_some(), &[], now);
+        if self.last_journal_check.elapsed() >= JOURNAL_CHECK_EVERY {
+            self.last_journal_check = Instant::now();
+            check_journal(&mut inner);
+        }
         self.watch.tell(inner.save_problem.clone());
     }
 }
@@ -496,6 +545,47 @@ mod tests {
         for handed in handed {
             assert_eq!(handed.wait(EVERY, || false), Outcome::Done(()));
         }
+    }
+
+    #[test]
+    fn waiting_for_the_show_state_another_thread_holds_is_not_being_stuck() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let watch = Watch::new({
+            let told = told.clone();
+            move |problem: &Option<AppError>| told.lock().unwrap().push(problem.clone())
+        });
+        watch.busy(|| {
+            // A resume holds the show state for longer than a write may take.
+            watch.waiting(|| {
+                watch.tell_if_stuck(Instant::now() + STUCK_AFTER * 2);
+                assert!(!watch.stuck(Instant::now() + STUCK_AFTER * 2));
+            });
+            assert!(told.lock().unwrap().is_empty(), "{:?}", told.lock().unwrap());
+            // Once the thread has it, its own work is watched from then on.
+            assert!(!watch.stuck(Instant::now() + STUCK_AFTER / 2));
+            assert!(watch.stuck(Instant::now() + STUCK_AFTER * 2));
+        });
+        // Outside the thread's work, waiting marks nothing busy.
+        watch.waiting(|| ());
+        assert!(!watch.stuck(Instant::now() + STUCK_AFTER * 10));
+    }
+
+    #[test]
+    fn a_start_or_resume_that_holds_the_show_state_far_longer_than_a_write_counts_as_stuck() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let watch = Watch::new({
+            let told = told.clone();
+            move |problem: &Option<AppError>| told.lock().unwrap().push(problem.clone())
+        });
+        watch.busy(|| {
+            // Its journal write hangs: the Director is told, and queued commands are given up.
+            watch.waiting(|| {
+                assert!(watch.stuck(Instant::now() + STUCK_AFTER * 4));
+                watch.tell_if_stuck(Instant::now() + STUCK_AFTER * 4);
+            });
+            assert!(!watch.stuck(Instant::now() + STUCK_AFTER / 2), "the thread's own work counts from when it has the state");
+        });
+        assert_eq!(*told.lock().unwrap(), [Some(AppError::SaveHangs)]);
     }
 
     #[test]

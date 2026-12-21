@@ -4,9 +4,9 @@
 // slide's own layout.
 
 import { MAX_LAYOUT_ITEMS, STAGE_HEIGHT, STAGE_WIDTH } from "../bindings/Constants";
-import { answersClearOf, clampFrame, clearOfBand, frameOf, layoutItem, partsOf, placedObjects, takesLayout } from "../host/layout";
+import { answersClearOf, clampFrame, clearOfBand, frameOf, layoutItem, partElement, partsOf, placedObjects, takesLayout } from "../host/layout";
 import type { Frame, LayoutItem, Slide, SlidePart, TextStyle } from "../types";
-import { itemIndex, partOfElement, type ElementId } from "./elements";
+import { answerIndex, itemIndex, partOfElement, type ElementId } from "./elements";
 
 /** An object a free layout places: a part of the slide, or one of the layout's own by its place in it. */
 export type LayoutTarget = { part: SlidePart } | { item: number };
@@ -81,9 +81,27 @@ export function wholeOnStage(target: LayoutTarget): boolean {
   return "part" in target && target.part === "timer";
 }
 
-/** Where `target` is in `layout`: a part at its first place; null when it is not there. */
+/**
+ * Whether `now` is still the slide `pressed` and its objects are where they
+ * were (each object of its free layout, or none, in its place and frame):
+ * an object dragged on the canvas is let go when not, as Escape does, so
+ * its release moves nothing on another slide or another object that took
+ * its place.
+ */
+export function sameLayout(pressed: Slide, now: Slide): boolean {
+  // Where each object is and what it is, not its look or text: a field the press leaves may set those as the drag begins.
+  const placed = (slide: Slide) => JSON.stringify(slide.layout?.map((item) => [item.kind, item.kind === "part" ? item.part : null, item.x, item.y, item.w, item.h]) ?? null);
+  return pressed.id === now.id && placed(pressed) === placed(now);
+}
+
+/** The element a free layout marks the box of `element` with (`FreeSlide`): the answers' box for any answer (`partElement`). */
+export function boxElementOf(slide: Slide, element: ElementId): string {
+  return answerIndex(element) !== null ? partElement(slide, "answers") : element;
+}
+
+/** Where `target` is in `layout`: a part at its first place, an object of the layout's own at its place; null when it is not there. */
 function indexOf(layout: LayoutItem[], target: LayoutTarget): number | null {
-  if ("item" in target) return target.item < layout.length ? target.item : null;
+  if ("item" in target) return layout[target.item] && layout[target.item].kind !== "part" ? target.item : null;
   const at = layout.findIndex((item) => item.kind === "part" && item.part === target.part);
   return at >= 0 ? at : null;
 }

@@ -50,8 +50,18 @@ fn no_text_or_answer_list_makes_the_reader_panic() {
                 (false, _) => text(&mut rng),
             })
             .collect();
-        let line = Line { title: text(&mut rng), question: text(&mut rng), answers, correct: round % 3 == 0, language, voice: 0, speed: 100 };
+        let line = Line { title: text(&mut rng), question: text(&mut rng), answers, correct: round % 3 == 0, right: vec![], language, voice: 0, speed: 100 };
         let _ = line.parts();
         let _ = line.checked().parts();
+    }
+}
+
+#[test]
+fn a_long_run_of_brackets_after_a_title_is_read_without_overflowing_the_stack() {
+    for language in [Cs, En] {
+        for opening in ["(", "„", "\""] {
+            let text = format!("DR. {} HOUSE", opening.repeat(1995));
+            assert!(!voice::speech::spoken(&text, language).is_empty());
+        }
     }
 }

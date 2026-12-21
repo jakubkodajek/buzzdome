@@ -195,12 +195,16 @@ fn drill(seed: u64, root: &Path) {
             let started_ms = 1_000 + seed;
             if rng.chance(30) {
                 // The app stopped while it made the new show's folder: past
-                // its meta.json, or past its quiz.json too (`Session::create`).
+                // its meta.json, past its empty journal too, or past its
+                // quiz.json, written last (`Session::create`).
                 let number = session_folders(root).last().map_or(started_ms, |(number, _)| number + 1);
                 let dir = root.join(number.to_string());
                 fs::create_dir_all(&dir).unwrap();
                 fs::write(dir.join("meta.json"), serde_json::to_vec(&meta(&quiz, started_ms, rules_version)).unwrap()).unwrap();
                 let begun = rng.chance(50);
+                if begun || number.is_multiple_of(2) {
+                    fs::write(dir.join("journal.jsonl"), b"").unwrap();
+                }
                 if begun {
                     fs::write(dir.join("quiz.json"), serde_json::to_vec(&quiz).unwrap()).unwrap();
                 }
@@ -209,7 +213,7 @@ fn drill(seed: u64, root: &Path) {
                     sim = Show::under(quiz, buzzers, rules_version);
                     sim.now = started_ms;
                     media = None;
-                    "a crash before the new show's journal was made"
+                    "a crash once the new show's quiz was written"
                 } else {
                     // The earlier show resumes: the new one did not start.
                     "a crash before the new show's quiz was written"

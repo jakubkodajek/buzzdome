@@ -133,6 +133,31 @@ impl Inner {
         Ok(())
     }
 
+    /// Refuses to install a new version of the app, which ends it, while a
+    /// show runs, a model is put in place or other large disk work runs
+    /// (`DiskWork`): ending the app would cut that work off.
+    fn may_install_update(&self) -> CmdResult<()> {
+        refuse_show(self)?;
+        if self.voice_unpacking > 0 {
+            return Err(AppError::VoiceInstalling);
+        }
+        if self.disk_work > 0 {
+            return Err(AppError::DiskBusy);
+        }
+        Ok(())
+    }
+
+    /// Refuses large disk work (`DiskWork`) or putting a model in place
+    /// (`model_install::Unpacking`) while a show runs or a new version of
+    /// the app is being installed, which ends the app.
+    pub(crate) fn may_begin_disk_work(&self) -> CmdResult<()> {
+        refuse_show(self)?;
+        if self.updating {
+            return Err(AppError::UpdateInstalling);
+        }
+        Ok(())
+    }
+
     /// Whether a command or press given at `at_ms` came before the running
     /// show began, while it started: it was meant for no show or the one
     /// before, and does not reach this one.
@@ -333,19 +358,27 @@ fn apply_journaled(inner: &mut Inner, command: Command, at_ms: u64) -> CmdResult
     if inner.recovery_due {
         return Err(inner.save_problem.clone().unwrap_or(AppError::JournalBroken));
     }
-    // The buzzers take the step's mode before the write, which can take a
-    // while: a press read meanwhile under the mode before would pass the
-    // round's checks (a buzzer pressed while dark, `buzzers::enjoy303s`)
-    // and reach the show after the step. A write that fails puts the mode back.
+    // A step into a round, or into answers, gives the buzzers its mode
+    // before the write, which can take a while: a press read meanwhile
+    // under the mode before would pass the round's checks (a buzzer
+    // pressed while dark, `buzzers::enjoy303s`) and reach the show after
+    // the step. A write that fails puts the mode back; the step tried
+    // again starts the round afresh. Any other step tells them once it is
+    // written (`light_buzzers`): a press read meanwhile reaches the show
+    // after the step, which judges it. Leaving a round and coming back
+    // would start the receiver's round again, and a write that fails would
+    // then leave every buzzer's timer counting from before it.
     let before = game.buzzer_mode();
     let driver = &mut inner.driver;
+    let mut told_early = false;
     let applied = apply_and_journal_then(game, inner.session.as_mut(), &stamped, |next| {
-        if next.buzzer_mode() != before {
+        if takes_mode_before_write(before, next.buzzer_mode()) {
             driver.set_mode(next.buzzer_mode());
+            told_early = true;
         }
     });
     note_saved(inner, &applied);
-    if applied.is_err() {
+    if applied.is_err() && told_early {
         send_mode(inner);
     }
     let (next, effects) = applied?;
@@ -353,12 +386,39 @@ fn apply_journaled(inner: &mut Inner, command: Command, at_ms: u64) -> CmdResult
     Ok(Some(effects))
 }
 
+/// Whether the buzzers take the mode of a step from `before` to `next`
+/// before the step is written (`apply_journaled`): one that begins a
+/// fastest-finger round or the answers to a question.
+fn takes_mode_before_write(before: BuzzerMode, next: BuzzerMode) -> bool {
+    let begins_round = next.takes_buzzes() && !before.takes_buzzes();
+    let begins_answers = next == BuzzerMode::Answers && before != BuzzerMode::Answers;
+    begins_round || begins_answers
+}
+
 /// Keeps whether a journal write worked, for the Director (`save_problem`).
 fn note_saved<T>(inner: &mut Inner, applied: &CmdResult<T>) {
     match applied {
-        Ok(_) if inner.session.is_some() => inner.save_problem = None,
+        // A journal gone from its folder still takes lines (`check_journal`).
+        Ok(_) => {
+            if let Some(session) = &inner.session {
+                inner.save_problem = session.journal_gone().map(AppError::from);
+            }
+        }
         Err(e) if e.is_not_saved() => inner.save_problem = Some(e.clone()),
         _ => {}
+    }
+}
+
+/// Looks whether the running show's journal is still where a resume reads
+/// it (`Session::check_journal`), and when it is gone, tells the Director
+/// the show is not saved, unless it already says why. The show runs on, so
+/// the quizmaster can still export its results.
+pub(crate) fn check_journal(inner: &mut Inner) {
+    if let Some(gone) = inner.session.as_mut().and_then(Session::check_journal) {
+        if inner.save_problem.is_none() {
+            app_log::note(&format!("the show is not saved: {gone}"));
+            inner.save_problem = Some(gone.into());
+        }
     }
 }
 
@@ -628,10 +688,10 @@ pub(crate) fn refuse_during_show(app: &AppHandle) -> CmdResult<()> {
 pub(crate) struct DiskWork<'a>(&'a AppHandle);
 
 impl<'a> DiskWork<'a> {
-    /// Marks it, unless a show runs.
+    /// Marks it, unless a show runs or an update is being installed.
     pub(crate) fn begin(app: &'a AppHandle) -> CmdResult<DiskWork<'a>> {
         let mut inner = lock_show(app);
-        refuse_show(&inner)?;
+        inner.may_begin_disk_work()?;
         inner.disk_work += 1;
         Ok(DiskWork(app))
     }
@@ -1124,7 +1184,7 @@ pub(crate) struct Played {
 /// Feeds a press made at `at_ms`, on a buzzer, a key or an on-screen
 /// buzzer, into the running show, if any.
 pub(crate) fn play_press(app: &AppHandle, press: Press, at_ms: u64) -> Played {
-    let mut inner = lock_show(app);
+    let mut inner = show_thread::lock(app);
     let late = inner.game.as_ref().is_some_and(|game| game.joins_late(press.buzzer));
     let command = Command::Press { buzzer: press.buzzer, button: press.button };
     let used = matches!(execute_at(app, &mut inner, command, at_ms), Ok(true));
@@ -1335,8 +1395,15 @@ pub fn run() {
             read_aloud::voice_remove,
             read_aloud::voice_clip,
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Every way the app ends but an update (`updates::install`)
+            // comes here: Quit, the Director's window closed, the app menu.
+            if let tauri::RunEvent::Exit = event {
+                stage_lights::release(app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1369,6 +1436,33 @@ mod tests {
         assert_eq!(inner.may_start_show(), Ok(()));
         inner.game = Some(Game::new(Quiz::new("Quiz", Vec::new())));
         assert_eq!(inner.may_start_show(), Err(AppError::ShowRunning));
+    }
+
+    #[test]
+    fn no_update_installs_while_a_show_the_voice_or_disk_work_runs() {
+        let mut inner = Inner::new();
+        assert_eq!(inner.may_install_update(), Ok(()));
+        inner.voice_unpacking = 1;
+        assert_eq!(inner.may_install_update(), Err(AppError::VoiceInstalling));
+        inner.voice_unpacking = 0;
+        // A Save to a USB stick: installing would end the app mid-save.
+        inner.disk_work = 1;
+        assert_eq!(inner.may_install_update(), Err(AppError::DiskBusy));
+        inner.disk_work = 0;
+        assert_eq!(inner.may_install_update(), Ok(()));
+        inner.game = Some(Game::new(Quiz::new("Quiz", Vec::new())));
+        assert_eq!(inner.may_install_update(), Err(AppError::ShowRunning));
+    }
+
+    #[test]
+    fn no_disk_work_or_model_unpacking_begins_while_a_show_runs_or_an_update_installs() {
+        let mut inner = Inner::new();
+        assert_eq!(inner.may_begin_disk_work(), Ok(()));
+        inner.updating = true;
+        assert_eq!(inner.may_begin_disk_work(), Err(AppError::UpdateInstalling));
+        inner.updating = false;
+        inner.game = Some(Game::new(Quiz::new("Quiz", Vec::new())));
+        assert_eq!(inner.may_begin_disk_work(), Err(AppError::ShowRunning));
     }
 
     #[test]
@@ -2203,11 +2297,101 @@ mod tests {
         told.lock().unwrap().clear();
         apply_journaled(&mut inner, Command::Press { buzzer: 3, button: quiz_core::Button::Big }, 2_100).unwrap();
         assert!(told.lock().unwrap().is_empty());
-        // A step not written leaves the buzzers in the mode of the step before.
+        // A step out of the round that is not written leaves the buzzers in
+        // the round: they hear of the step only once it is written.
         told.lock().unwrap().clear();
         inner.session.as_mut().unwrap().break_for_test();
         assert!(apply_journaled(&mut inner, Command::Next, 3_000).is_err());
-        assert_eq!(*told.lock().unwrap(), ["mode Off", "mode FastestFinger"]);
+        assert!(told.lock().unwrap().is_empty(), "{:?}", told.lock().unwrap());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_journal_deleted_during_the_show_keeps_the_director_saying_the_show_is_not_saved() {
+        let root = sessions_dir("journal-deleted");
+        let mut inner = journaled_show(&root, vec![Command::Press { buzzer: 1, button: quiz_core::Button::Big }]);
+        check_journal(&mut inner);
+        assert_eq!(inner.save_problem, None);
+        let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+        fs::remove_file(dir.join("journal.jsonl")).unwrap();
+        check_journal(&mut inner);
+        assert!(matches!(&inner.save_problem, Some(AppError::ShowNotSaved { .. })), "{:?}", inner.save_problem);
+        // The next step is written to the open file, which no resume reads: the warning stays.
+        apply_journaled(&mut inner, Command::Press { buzzer: 2, button: quiz_core::Button::Big }, 5_000).unwrap().unwrap();
+        assert!(matches!(&inner.save_problem, Some(AppError::ShowNotSaved { .. })), "{:?}", inner.save_problem);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_step_into_a_round_that_is_not_written_puts_the_mode_back() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let root = sessions_dir("enter-round-not-written");
+        let quiz = Quiz::from_json(DEMO_QUIZ).unwrap();
+        let fastest_finger = quiz
+            .slides
+            .iter()
+            .position(|slide| matches!(&slide.content, quiz_core::SlideContent::Question(q) if q.mode == quiz_core::AnswerMode::FastestFinger))
+            .unwrap();
+        let mut inner = Inner { driver: Box::new(Recording(told.clone())), ..journaled_show(&root, vec![]) };
+        inner.session.as_mut().unwrap().break_for_test();
+        assert!(apply_journaled(&mut inner, Command::GoTo { slide: fastest_finger }, 2_000).is_err());
+        assert_eq!(*told.lock().unwrap(), ["mode FastestFinger", "mode Register"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_a_step_into_a_round_or_into_answers_gives_the_buzzers_its_mode_before_it_is_written() {
+        use BuzzerMode::*;
+        let early: Vec<(BuzzerMode, BuzzerMode)> = [Off, Register, Answers, FastestFinger, Buzzed, Results]
+            .into_iter()
+            .flat_map(|before| [Off, Register, Answers, FastestFinger, Buzzed, Results].map(|next| (before, next)))
+            .filter(|&(before, next)| takes_mode_before_write(before, next))
+            .collect();
+        let expected = [
+            (Off, Answers),
+            (Off, FastestFinger),
+            (Off, Buzzed),
+            (Register, Answers),
+            (Register, FastestFinger),
+            (Register, Buzzed),
+            (Answers, FastestFinger),
+            (Answers, Buzzed),
+            (FastestFinger, Answers),
+            (Buzzed, Answers),
+            (Results, Answers),
+            (Results, FastestFinger),
+            (Results, Buzzed),
+        ];
+        assert_eq!(early, expected);
+    }
+
+    #[test]
+    fn a_step_out_of_a_round_that_is_not_written_leaves_the_round_running() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let root = sessions_dir("leave-round-not-written");
+        let quiz = Quiz::from_json(DEMO_QUIZ).unwrap();
+        let fastest_finger = quiz
+            .slides
+            .iter()
+            .position(|slide| matches!(&slide.content, quiz_core::SlideContent::Question(q) if q.mode == quiz_core::AnswerMode::FastestFinger))
+            .unwrap();
+        let big = |buzzer| Command::Press { buzzer, button: quiz_core::Button::Big };
+        let commands = vec![big(1), big(2), big(3), Command::GoTo { slide: fastest_finger }, big(3)];
+        let mut inner = Inner { driver: Box::new(Recording(told.clone())), ..journaled_show(&root, commands) };
+        assert_eq!(inner.game.as_ref().unwrap().buzzer_mode(), BuzzerMode::Buzzed, "team 3's buzz is judged");
+        // The journal refuses the quizmaster's Right and End question. The
+        // receiver would take leaving the round and coming back as a new
+        // round, and drop every later buzz as pressed before it.
+        inner.session.as_mut().unwrap().break_for_test();
+        assert!(apply_journaled(&mut inner, Command::JudgeRight, 6_000).is_err());
+        assert!(apply_journaled(&mut inner, Command::CloseQuestion, 6_100).is_err());
+        assert!(told.lock().unwrap().is_empty(), "the round runs on: {:?}", told.lock().unwrap());
+        // The next write works: Wrong goes on with the round, and another team buzzes in.
+        inner.session.as_mut().unwrap().repair_for_test();
+        let effects = apply_journaled(&mut inner, Command::JudgeWrong, 7_000).unwrap().unwrap();
+        light_buzzers(&mut inner, &effects);
+        assert!(told.lock().unwrap().iter().all(|told| !told.starts_with("mode") || told == "mode FastestFinger"), "{:?}", told.lock().unwrap());
+        assert!(apply_journaled(&mut inner, big(2), 7_500).unwrap().is_some(), "team 2's buzz plays");
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TEXT_SIZE } from "../bindings/Constants";
-import { drawnScale, FIT_FLOOR, fitInSteps, fitScale, fitScreen, MIN_FIT, overflowsBox, squeezedMedia, widerThanBox } from "./fit-text";
+import { drawnScale, FIT_FLOOR, fitApart, fitInSteps, fitScale, fitScreen, MIN_FIT, overflowsBox, squeezedMedia, widerThanBox } from "./fit-text";
 
 describe("fitScale", () => {
   it("keeps text that fits at its size", () => {
@@ -226,5 +226,46 @@ describe("squeezedMedia", () => {
 
   it("does not count a picture not loaded yet", () => {
     expect(squeezedMedia({ height: 0, least, natural: null, room: 1640, maxHeight: 560 })).toBe(false);
+  });
+});
+
+describe("a free box's word as wide as its box", () => {
+  it("counts a word past the box by more than a pixel where words are drawn unbroken, not by a letter's overhang elsewhere", () => {
+    // A 48 px word 3 px wider than its 750 px box.
+    const box = { scrollHeight: 52, clientHeight: 300, fontSizePx: 48, scrollWidth: 753, clientWidth: 750 };
+    expect(widerThanBox(box)).toBe(false);
+    expect(widerThanBox(box, [], 0)).toBe(true);
+    expect(widerThanBox({ ...box, scrollWidth: 751 }, [], 0)).toBe(false);
+  });
+});
+
+describe("fitApart", () => {
+  /** A free layout's box whose word is wider than the box while words are kept whole until `wholeFrom`, and whose text is taller than it above `tallFrom`. */
+  const box = (wholeFrom: number | null, tallFrom = 1, whole: { on: boolean }) => {
+    const part = {
+      scale: 1,
+      broken: false,
+      set: (scale: number) => (part.scale = scale),
+      overflows: () => (whole.on && !part.broken && (wholeFrom === null || part.scale > wholeFrom)) || part.scale > tallFrom,
+      breakWords: () => (part.broken = true),
+    };
+    return part;
+  };
+
+  it("draws a box with a long word smaller with the word whole, each box at its own scale", () => {
+    const whole = { on: false };
+    const word = box(0.75, 1, whole);
+    const fits = box(null, 1, whole);
+    fits.overflows = () => false;
+    const told: boolean[] = [];
+    expect(fitApart([word, fits], (keep) => told.push((whole.on = keep)))).toEqual([0.75, 1]);
+    expect([word.scale, word.broken, fits.scale, told]).toEqual([0.75, false, 1, [true, false]]);
+  });
+
+  it("lets a word too long for its box at the floor break, and draws the box as large as it fits so", () => {
+    const whole = { on: false };
+    const word = box(null, 0.85, whole);
+    expect(fitApart([word], (keep) => (whole.on = keep))).toEqual([0.85]);
+    expect([word.scale, word.broken, whole.on]).toEqual([0.85, true, false]);
   });
 });

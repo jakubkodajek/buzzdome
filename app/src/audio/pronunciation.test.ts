@@ -90,6 +90,12 @@ describe("matching", () => {
     expect(pronounce("NATO a Nato", [entry("NATO", "Nato")])).toBe("Nato a Nato");
     expect(pronounce("goethe a GOETHE", [entry("Goethe", "Géte")])).toBe("Géte a Géte");
   });
+
+  it("finds a phrase across a next-line mark (U+0085) as its key counts it a space, both ways", () => {
+    expect(keyOf("Sean\u0085Connery")).toBe(keyOf("Sean Connery"));
+    expect(pronounce("Hrál Sean\u0085Connery.", [entry("Sean Connery", "Šón Koneri")])).toBe("Hrál Šón Koneri.");
+    expect(pronounce("Hrál Sean Connery.", [entry("Sean\u0085Connery", "Šón Koneri")])).toBe("Hrál Šón Koneri.");
+  });
 });
 
 describe("pastedEntries", () => {

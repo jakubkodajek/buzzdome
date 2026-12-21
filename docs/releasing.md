@@ -21,8 +21,13 @@ finds them can download the installers.
    say), and to the same in `Cargo.toml` (`[workspace.package]`) and
    `app/package.json`; `cargo build` and `npm install` (in `app/`) carry it
    into `Cargo.lock` and `app/package-lock.json`. Merge it to `main`. The
-   app offers only a version higher than its own. Wait until the Build workflow's `check` and `windows-tests` have
-   passed on that commit.
+   app offers only a version higher than its own. Wait until the Build
+   workflow's `check`, `windows-tests`, `e2e / linux` and `e2e / windows`
+   have passed on that commit. The E2E tests are the only run of the real
+   app (on Windows, in WebView2 as on the event laptop); a run that failed
+   by chance is answered with "Re-run failed jobs" in that Build run, never
+   by tagging past it. The test installers of a manual Build do not wait
+   for E2E.
 2. Tag that commit of main with the version, with what changed as the tag's
    message: the quizmaster reads it before installing, in the app's
    language. Write it in Czech, then a line `[en]` alone, then the same in

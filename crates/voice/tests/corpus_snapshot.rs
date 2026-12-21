@@ -66,12 +66,25 @@ fn escape(text: &str) -> String {
 
 fn read(kind: &str, text: &str) -> String {
     let language = if kind.starts_with("cs") { QuizLanguage::Cs } else { QuizLanguage::En };
-    if !kind.ends_with('L') {
+    let correct = kind.ends_with('R');
+    if !kind.ends_with('L') && !correct {
         return voice::speech::spoken(text, language);
     }
     let mut parts = text.split(";;").map(str::to_string);
     let question = parts.next().unwrap_or_default();
-    let line = Line { title: String::new(), question, answers: parts.collect(), correct: false, language, voice: 0, speed: 100 };
+    // A right-answer row marks each right answer with a "*" before it.
+    let (right, answers): (Vec<usize>, Vec<String>) = parts
+        .enumerate()
+        .map(|(i, answer)| match answer.strip_prefix('*').filter(|_| correct) {
+            Some(rest) => (Some(i), rest.to_string()),
+            None => (None, answer),
+        })
+        .fold((Vec::new(), Vec::new()), |(mut right, mut answers), (marked, answer)| {
+            right.extend(marked);
+            answers.push(answer);
+            (right, answers)
+        });
+    let line = Line { title: String::new(), question, answers, correct, right, language, voice: 0, speed: 100 };
     line.parts().into_iter().map(|part| part.words).collect::<Vec<_>>().join(" | ")
 }
 

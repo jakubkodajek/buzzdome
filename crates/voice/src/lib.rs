@@ -70,11 +70,21 @@ pub struct Line {
     /// empty one is passed over and keeps its letter.
     #[serde(default)]
     pub answers: Vec<String>,
-    /// The answers are a question's right ones, each at its place and the
-    /// others empty: the line says which answer was right ("the right
-    /// answer is B: Paris", `speech::right_answer`) in place of the question.
+    /// The line says which answer was right ("the right answer is B:
+    /// Paris", `speech::right_answer`) in place of the question: the
+    /// answers at `right`, or, with `right` empty, every answer given (the
+    /// others left empty at their places).
     #[serde(default)]
     pub correct: bool,
+    /// With `correct`, the places of the right answers among `answers`,
+    /// which then hold the question's whole list, so that each right one
+    /// is said as it reads among the others: without the letter typed
+    /// before every answer ("A. Praha;;B. Brno"), and a letter of a series
+    /// as a letter ("Série X"). The question is not said, but tells how
+    /// they read ("Kdy?" reads times). Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<usize>>", optional)]
+    pub right: Vec<usize>,
     pub language: QuizLanguage,
     /// The model's voice, from 0.
     pub voice: u8,
@@ -166,6 +176,18 @@ fn letter_series(typed: &[(usize, &String)]) -> Option<String> {
     label.filter(|_| !roman_only)
 }
 
+/// Whether every typed answer but the `index`th ends with a Roman numeral,
+/// one of them of two letters or more ("Karel IV;;Jiří V;;Ludvík XIV",
+/// "III;;IV;;V"): a one-letter numeral among them is a numeral too.
+fn among_numerals(typed: &[(usize, &String)], index: usize) -> bool {
+    let numeral = |answer: &str| {
+        let last = answer.trim().trim_end_matches('.').rsplit(' ').next().unwrap_or_default();
+        (!last.is_empty() && last.chars().all(|c| "IVXLCDM".contains(c))).then_some(last.len())
+    };
+    let others: Vec<Option<usize>> = typed.iter().filter(|(i, _)| *i != index).map(|(_, answer)| numeral(answer)).collect();
+    !others.is_empty() && others.iter().all(Option::is_some) && others.iter().any(|length| length.is_some_and(|length| length >= 2))
+}
+
 /// `answer` without the letter and dot it starts with (`has_own_letter`);
 /// any other answer, a blank one too, as it is.
 fn own_letter_dropped(answer: &str) -> &str {
@@ -218,10 +240,19 @@ impl Line {
         while answers.last().is_some_and(String::is_empty) {
             answers.pop();
         }
+        let mut right: Vec<usize> = self.right.iter().copied().filter(|i| *i < answers.len()).collect();
+        right.sort_unstable();
+        right.dedup();
+        // Right places none of which is an answer: no answer is said as the
+        // right one (an empty list would say them all).
+        if self.correct && !self.right.is_empty() && right.is_empty() {
+            answers.clear();
+        }
         Line {
             title: cleaned(&self.title),
             question: cleaned(&self.question),
             answers,
+            right,
             voice: self.voice.min(quiz_core::MAX_VOICE),
             speed: self.speed.clamp(quiz_core::MIN_VOICE_SPEED, quiz_core::MAX_VOICE_SPEED),
             ..self
@@ -235,12 +266,11 @@ impl Line {
         // A text with nothing to say ("-", "?") is passed over as an empty one.
         // The answers to a question that asks when ("Kdy je otevřeno?") read "9.00 - 17.00" as times.
         let answers_when = speech::asks_when(&self.question, self.language);
-        let said_as = |text: &str, answer: bool| {
-            let said = bounded(speech::spoken_in(&cleaned(text), self.language, answer && answers_when));
+        let said_as = |text: &str, answer: bool, among_numerals: bool| {
+            let said = bounded(speech::spoken_answer(&cleaned(text), self.language, answer && answers_when, among_numerals));
             if said.chars().any(char::is_alphanumeric) { said } else { String::new() }
         };
-        let spoken = |text: &str| said_as(text, false);
-        let answer_spoken = |text: &str| said_as(text, true);
+        let spoken = |text: &str| said_as(text, false, false);
         let mut parts = Vec::new();
         let title = spoken(&self.title);
         if !title.is_empty() {
@@ -262,16 +292,19 @@ impl Line {
         // "Série M;;Série X;;Série Z", "Part V;;Part W;;Part X": one label and a
         // letter each, some not Roman: the letters name, so "X" is no ten (BF521).
         let series = letter_series(&typed);
+        let answer_spoken = |text: &str, i: usize| said_as(text, true, among_numerals(&typed, i));
         let answers: Vec<(usize, String)> = self
             .answers
             .iter()
             .enumerate()
             .map(|(i, answer)| match series.as_ref().and_then(|_| answer.trim().rsplit_once(' ')) {
                 // "Vitamín A;;Vitamín B": in Czech the letter by its Czech name (BF573).
-                Some((label, letter)) => (i, format!("{} {}", answer_spoken(label), speech::letter_named(letter, self.language))),
-                None => (i, answer_spoken(if lettered_list { own_letter_dropped(answer) } else { without_letter(answer, i) })),
+                Some((label, letter)) => (i, format!("{} {}", answer_spoken(label, i), speech::letter_named(letter, self.language))),
+                None => (i, answer_spoken(if lettered_list { own_letter_dropped(answer) } else { without_letter(answer, i) }, i)),
             })
             .filter(|(i, answer)| !answer.is_empty() && !speech::letter(*i, self.language).is_empty())
+            // A right answer line with its whole list says only the right ones.
+            .filter(|(i, _)| !self.correct || self.right.is_empty() || self.right.contains(i))
             .collect();
         let lettered = |parts: &mut Vec<Part>, answers: &[(usize, String)]| {
             for (i, answer) in answers {
@@ -332,7 +365,7 @@ mod tests {
     use super::*;
 
     fn line(question: &str, answers: &[&str]) -> Line {
-        Line { title: String::new(), question: question.into(), answers: answers.iter().map(|a| (*a).into()).collect(), correct: false, language: QuizLanguage::Cs, voice: 0, speed: 100 }
+        Line { title: String::new(), question: question.into(), answers: answers.iter().map(|a| (*a).into()).collect(), correct: false, right: vec![], language: QuizLanguage::Cs, voice: 0, speed: 100 }
     }
 
     fn words(parts: &[Part]) -> Vec<&str> {
@@ -416,6 +449,56 @@ mod tests {
         assert_eq!(words(&right(&["Paris", "Rome"], QuizLanguage::En).parts()), ["The right answers are:", "A.", "Paris.", "B.", "Rome."]);
         assert!(right(&["", " "], QuizLanguage::Cs).is_empty(), "nothing right to say");
         assert_ne!(right(&["", "Praha"], QuizLanguage::Cs).clip_name(), line("Kde?", &["", "Praha"]).clip_name());
+    }
+
+    /// The line that says which of `answers` (the whole list) were right, at `right`.
+    fn right_of(question: &str, answers: &[&str], right: &[usize]) -> Line {
+        Line { correct: true, right: right.to_vec(), ..line(question, answers) }
+    }
+
+    #[test]
+    fn a_right_answer_typed_with_its_letter_says_the_letter_once() {
+        let right = right_of("Kde?", &["A. Praha", "B. Brno", "C. Ostrava"], &[1]);
+        assert_eq!(words(&right.parts()), ["Správná odpověď je za Bé.", "Brno."]);
+    }
+
+    #[test]
+    fn a_right_answer_of_a_letter_series_says_its_letter_not_a_numeral() {
+        let right = right_of("Která?", &["Série M", "Série X", "Série Z"], &[1]);
+        assert_eq!(words(&right.parts()), ["Správná odpověď je za Bé.", "Série iks."]);
+    }
+
+    #[test]
+    fn a_right_answer_to_a_question_that_asks_when_reads_a_time_as_the_question_does() {
+        let question = line("V kolik začíná koncert?", &["19.30", "20.15", "21.00"]);
+        let right = right_of("V kolik začíná koncert?", &["19.30", "20.15", "21.00"], &[1]);
+        assert_eq!(words(&right.parts()), ["Správná odpověď je za Bé.", "dvacet patnáct."]);
+        assert_eq!(words(&right.parts())[1], words(&question.parts())[4]);
+    }
+
+    #[test]
+    fn several_right_answers_among_the_whole_list_are_said_each_after_its_letter() {
+        let right = right_of("Kde?", &["Praha", "Brno", "Ostrava"], &[0, 2]);
+        assert_eq!(words(&right.parts()), ["Správné odpovědi jsou:", "Á.", "Praha.", "Cé.", "Ostrava."]);
+        assert!(right_of("Kde?", &["Praha", "", "Ostrava"], &[1]).is_empty(), "a blank right answer says nothing");
+    }
+
+    #[test]
+    fn a_right_answer_line_names_the_same_clip_whether_it_sends_the_whole_list_or_only_the_right_ones() {
+        let old = Line { correct: true, ..line("", &["", "Praha", ""]) };
+        assert_eq!(right_of("Kde?", &["Brno", "Praha", "Ostrava"], &[1]).clip_name(), old.clip_name());
+    }
+
+    #[test]
+    fn a_checked_line_keeps_only_right_places_among_its_answers() {
+        let checked = right_of("Kde?", &["Brno", "Praha", "", ""], &[7, 1, 1, 3]).checked();
+        assert_eq!((checked.answers.len(), checked.right.as_slice()), (2, [1].as_slice()));
+    }
+
+    #[test]
+    fn a_right_answer_line_whose_right_places_all_fall_off_its_answers_says_none_of_them() {
+        let checked = right_of("Kde?", &["Praha", "Brno", ""], &[2]).checked();
+        assert!(checked.parts().is_empty(), "{:?}", words(&checked.parts()));
     }
 
     #[test]

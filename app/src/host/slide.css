@@ -1424,6 +1424,19 @@
   margin: 0;
 }
 
+/* A free box is fitted with its words whole (FreeSlide.tsx, `fitApart`)
+   and drawn so: a word that fits but for a letter's overhang overhangs
+   rather than breaking its last letter onto a line of its own. Only a
+   word too long for its box at the floor breaks (`[data-break-words]`). */
+.free-fit :is(.slide-title, .slide-text, .question-text, .explanation-text, .explained-question, .answer-text) {
+  overflow-wrap: normal;
+}
+
+.free-fit [data-break-words],
+.free-fit [data-break-words] .answer-text {
+  overflow-wrap: anywhere;
+}
+
 /* A text box keeps to its frame's left unless its style aligns it. */
 .free-fit > .free-text {
   text-align: var(--style-align, left);

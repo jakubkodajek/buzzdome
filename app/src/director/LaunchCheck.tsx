@@ -67,6 +67,7 @@ const STATE_ICON: Record<CheckState, ReactNode> = {
 /** A fix's button: the tab it opens, or what it does. */
 const FIX_LABEL: Record<CheckFix, StringKey | { tab: StringKey }> = {
   receiverTab: { tab: "tabReceiver" },
+  receiverAuto: "findReceiverAutomatically",
   teamsTab: { tab: "tabTeams" },
   mediaTab: { tab: "tabMedia" },
   openProjector: "openProjectorWindow",
@@ -124,6 +125,8 @@ function LaunchCheckPanel(props: LaunchCheckProps & { check: LaunchItems; open: 
     switch (action) {
       case "receiverTab":
         return onTab("receiver");
+      case "receiverAuto":
+        return run(api.receiverSelect(null));
       case "teamsTab":
         return onTab("teams");
       case "mediaTab":

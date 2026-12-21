@@ -21,11 +21,21 @@ question: string,
  */
 answers: Array<string>, 
 /**
- * The answers are a question's right ones, each at its place and the
- * others empty: the line says which answer was right ("the right
- * answer is B: Paris", `speech::right_answer`) in place of the question.
+ * The line says which answer was right ("the right answer is B:
+ * Paris", `speech::right_answer`) in place of the question: the
+ * answers at `right`, or, with `right` empty, every answer given (the
+ * others left empty at their places).
  */
-correct: boolean, language: QuizLanguage, 
+correct: boolean, 
+/**
+ * With `correct`, the places of the right answers among `answers`,
+ * which then hold the question's whole list, so that each right one
+ * is said as it reads among the others: without the letter typed
+ * before every answer ("A. Praha;;B. Brno"), and a letter of a series
+ * as a letter ("Série X"). The question is not said, but tells how
+ * they read ("Kdy?" reads times). Left out when empty.
+ */
+right?: Array<number>, language: QuizLanguage, 
 /**
  * The model's voice, from 0.
  */

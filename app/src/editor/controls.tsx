@@ -313,9 +313,11 @@ function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
  * Cancel (a `footer` given as a function of it) cancel it; while `dirty`
  * they ask first and a click beside the dialog does nothing, so nothing
  * typed is lost by mistake. With `staysOpen`, a click beside it never
- * closes it, for a dialog whose Cancel leaves more than the dialog. The
- * focus stays inside while it is open, and goes back where it was once it
- * closes.
+ * closes it, for a dialog whose Cancel leaves more than the dialog.
+ * `onAsk` is told true while that question is asked and false when the
+ * quizmaster keeps editing, so a step still running (OK waiting on a
+ * measurement) does not finish meanwhile. The focus stays inside while it
+ * is open, and goes back where it was once it closes.
  */
 export function Dialog(props: {
   title: string;
@@ -325,15 +327,20 @@ export function Dialog(props: {
   className?: string;
   dirty?: boolean;
   staysOpen?: boolean;
+  onAsk?: (asking: boolean) => void;
 }) {
-  const { title, onClose, children, footer, className, dirty = false, staysOpen = false } = props;
+  const { title, onClose, children, footer, className, dirty = false, staysOpen = false, onAsk } = props;
   const { t } = useApp();
   const box = useRef<HTMLDivElement>(null);
   // Read while rendering, before anything inside takes the focus.
   const [opener] = useState(() => document.activeElement);
   const cancel = useLatest(() => {
-    if (!dirty) onClose();
-    else void confirmAction(t, t("discardEdits"), t("discardEditsOk")).then((discard) => discard && onClose());
+    if (!dirty) {
+      onClose();
+      return;
+    }
+    onAsk?.(true);
+    void confirmAction(t, t("discardEdits"), t("discardEditsOk")).then((discard) => (discard ? onClose() : onAsk?.(false)));
   });
   useEffect(() => {
     // Focus the control marked for it (a footer button too), or else the first field, so typing starts at once.

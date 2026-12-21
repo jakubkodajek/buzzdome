@@ -19,11 +19,12 @@
 //! paused and applied after the resume) are played and replayed too.
 
 use quiz_core::{
-    AllAnswered, AnswerMode, Button, Command, CorrectAnswer, Effect, Game, GameError, Light, Phase, Question, QuestionStep, Quiz,
+    AllAnswered, AnswerMode, Button, Command, CorrectAnswer, Effect, Game, GameError, Light, NextStep, Phase, Question, QuestionStep, Quiz,
     QuizSettings, ReadAloud, ReadPart, ShapeChange, Slide, SlideContent, Stamped, VideoClip, FULL_SHARE, MAX_AFTER_REVEAL_DELAY_S, MAX_ALL_ANSWERED_DELAY_S, MAX_ANSWERS, MAX_EVERYONE_ANSWERS,
     MAX_JOKERS, MAX_POINTS, MAX_TEAMS, MIN_EVERYONE_ANSWERS, PRESS_GRACE_MS, REPLAYS_AS_PLAYED_FROM, RULES_VERSION,
 };
-use std::collections::BTreeMap;
+use quiz_core::game::same_name;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most buzzers a show is planned for (specification, BZ-1).
 pub const MAX_BUZZERS: u16 = 50;
@@ -122,6 +123,8 @@ pub fn random_quiz(rng: &mut Rng) -> Quiz {
         // The voice is the Director's alone; only whether the clock waits for it changes the show.
         read_aloud: *rng.pick(&[ReadAloud::Off, ReadAloud::Question]),
         clock_after_reading: rng.chance(50),
+        read_correct_answer: rng.chance(50),
+        read_info_slides: rng.chance(50),
         ..QuizSettings::default()
     };
     // Now and then the show opens on a welcome screen.
@@ -176,9 +179,12 @@ fn random_question(rng: &mut Rng, n: usize) -> Question {
 
 /// `quiz` as its writer may have saved it while a show of it ran: texts,
 /// points, clocks and right answers changed, the slides kept, and now and
-/// then its reading (`read_aloud`, `clock_after_reading`),
-/// `start_on_next` and the steps taken by themselves (`all_answered`,
-/// `next_after_reveal` and their waits) changed too; now and then with a slide more or less,
+/// then its reading (`read_aloud`, `clock_after_reading`, reading the
+/// right answer and info slides out), `start_on_next`, the steps taken by
+/// themselves (`all_answered`, `next_after_reveal` and their waits), the
+/// jokers (which a show from rules version 9 trims, `Game::trim_jokers`)
+/// and the rules a question plays by (`one_buzz`, `change_answer`,
+/// `no_answer_penalty`, `run_clock_out`) changed too; now and then with a slide more or less,
 /// or with slides moved, or one removed and another added, keeping each
 /// place's shape, which a show refuses (`Quiz::shape_change`).
 pub fn edited_quiz(quiz: &Quiz, rng: &mut Rng) -> Quiz {
@@ -225,6 +231,22 @@ pub fn edited_quiz(quiz: &Quiz, rng: &mut Rng) -> Quiz {
     if rng.chance(20) {
         edited.settings.next_after_reveal = !edited.settings.next_after_reveal;
         edited.settings.next_after_reveal_delay_s = rng.between(0, u64::from(MAX_AFTER_REVEAL_DELAY_S)) as u8;
+    }
+    if rng.chance(20) {
+        edited.settings.jokers = rng.between(0, u64::from(MAX_JOKERS)) as u8;
+    }
+    let settings = &mut edited.settings;
+    for switch in [
+        &mut settings.one_buzz,
+        &mut settings.change_answer,
+        &mut settings.no_answer_penalty,
+        &mut settings.run_clock_out,
+        &mut settings.read_correct_answer,
+        &mut settings.read_info_slides,
+    ] {
+        if rng.chance(10) {
+            *switch = !*switch;
+        }
     }
     edited
 }
@@ -360,7 +382,14 @@ pub struct Show {
     /// The light each buzzer shows: the last the show's effects gave it,
     /// or the show's own (`Game::lights`) since it was resumed.
     shown: BTreeMap<u16, Light>,
+    /// What the quizmaster last switched reading the right answer and the
+    /// info slides out to (`Command::SetReading`), which a quiz taken later
+    /// keeps; None while the show reads as its quiz says.
+    switched_reading: [Option<bool>; 2],
 }
+
+/// The parts the quizmaster switches reading out for, in the order of `Show::switched_reading`.
+const READ_PARTS: [ReadPart; 2] = [ReadPart::CorrectAnswer, ReadPart::InfoSlides];
 
 /// A command the show took or refused, for `check` and for the caller.
 pub struct Stepped {
@@ -385,6 +414,7 @@ impl Show {
             baseline: Some(BTreeMap::new()),
             results_exact: true,
             shown: BTreeMap::new(),
+            switched_reading: [None; 2],
         }
     }
 
@@ -405,6 +435,10 @@ impl Show {
         if result.is_ok() && !ignored {
             self.track_baseline(&before, &stamped.command);
             self.journal.push(stamped.clone());
+            if let Command::SetReading { part, on } = &stamped.command {
+                let switched = READ_PARTS.iter().position(|p| p == part).expect("a part read out");
+                self.switched_reading[switched] = Some(*on);
+            }
         }
         if let Ok(effects) = &result {
             self.shown.extend(Effect::lights(effects));
@@ -567,6 +601,33 @@ impl Show {
         }
         if let (Command::SetReading { part, on }, Ok(_)) = (&stamped.command, result) {
             assert_eq!(after.reads(*part), *on, "the switch did not take: {stamped:?}");
+        }
+        // The quizmaster's switches of reading out stand whatever follows,
+        // also a quiz taken since; without one the show reads as its quiz says.
+        for (part, switched) in READ_PARTS.iter().zip(self.switched_reading) {
+            let settings = &after.quiz().settings;
+            let quiz_says = match part {
+                ReadPart::CorrectAnswer => settings.read_correct_answer,
+                ReadPart::InfoSlides => settings.read_info_slides,
+            };
+            assert_eq!(after.reads(*part), switched.unwrap_or(quiz_says), "reading {part:?} out after {stamped:?}");
+        }
+        if let (Command::TakeQuiz { .. }, Ok(_)) = (&stamped.command, result) {
+            check_jokers_taken(before, after);
+        }
+        // From rules version 10 a name is on one buzzer at most: a player
+        // added, renamed or paired under another's name takes it from them.
+        if after.rules_version() >= 10 {
+            let named: Vec<_> = after.players().filter(|p| !p.name.is_empty()).collect();
+            for (i, a) in named.iter().enumerate() {
+                for b in &named[i + 1..] {
+                    assert!(!same_name(&a.name, &b.name), "buzzers {} and {} are both named {:?}: {stamped:?}", a.buzzer, b.buzzer, a.name);
+                }
+            }
+        }
+        if result.is_ok() {
+            check_ends_alike(before, after, stamped, result);
+            check_joker_before_question(before, after, stamped);
         }
         self.check_view(after);
         self.check_scores(after, stamped);
@@ -775,8 +836,18 @@ impl Show {
     }
 
     /// Moves the show clock on: mostly a moment, sometimes not at all (a
-    /// burst in one millisecond), sometimes past any question's time limit.
+    /// burst in one millisecond), sometimes past any question's time limit,
+    /// and now and then into the grace after a running clock's time up,
+    /// where presses, Next and End question still find the question open
+    /// (`PRESS_GRACE_MS`).
     pub fn random_wait(&mut self, rng: &mut Rng) {
+        let remaining = self.game.clock().filter(|clock| clock.is_running()).and_then(|clock| clock.remaining_ms(self.now));
+        if let Some(remaining) = remaining {
+            if rng.chance(10) {
+                self.now += remaining + rng.between(0, PRESS_GRACE_MS - 1);
+                return;
+            }
+        }
         self.now += match rng.between(0, 99) {
             0..=19 => 0,
             20..=89 => rng.between(1, 2_500),
@@ -807,6 +878,63 @@ impl Show {
             assert!(stepped.result.is_ok(), "an offered command was refused at the end: {:?}", stepped.result);
         }
         panic!("the show did not end within {bound} steps: {:?}", self.game.phase());
+    }
+}
+
+/// A quiz taken during the show (`Command::TakeQuiz`) keeps the jokers
+/// played on questions that ended, and from rules version 9 takes back
+/// those on questions not ended only beyond what its settings give a
+/// player (`QuizSettings::jokers`), all of them when it gives none.
+fn check_jokers_taken(before: &Game, after: &Game) {
+    let ended = |game: &Game| game.played_jokers().filter(|&(slide, _)| after.question_ended(slide)).collect::<Vec<_>>();
+    assert_eq!(ended(after), ended(before), "a quiz taken changed the jokers on questions that ended");
+    if after.rules_version() < 9 {
+        assert!(before.played_jokers().eq(after.played_jokers()), "a quiz taken changed the jokers before rules version 9");
+        return;
+    }
+    let allowed = usize::from(after.quiz().settings.jokers);
+    let players: BTreeSet<u16> = before.played_jokers().map(|(_, buzzer)| buzzer).collect();
+    for buzzer in players {
+        let of = |game: &Game| game.played_jokers().filter(|&(_, player)| player == buzzer).collect::<Vec<_>>();
+        let (had, has) = (of(before), of(after));
+        let unended = has.iter().filter(|&&(slide, _)| !after.question_ended(slide)).count();
+        assert!(has.iter().all(|joker| had.contains(joker)), "buzzer {buzzer}: a quiz taken played a joker");
+        if had.len() <= allowed {
+            assert_eq!(has, had, "buzzer {buzzer}: a quiz taken took back a joker within the count of {allowed}");
+        } else {
+            assert!(unended == 0 || has.len() <= allowed, "buzzer {buzzer}: {unended} jokers on questions not ended beyond the count of {allowed}");
+        }
+    }
+}
+
+/// From rules version 10 Next and End question end a running question
+/// alike, also in the grace after time up (`Game::end_running`).
+fn check_ends_alike(before: &Game, after: &Game, stamped: &Stamped, result: &Result<Vec<Effect>, GameError>) {
+    let running = matches!(before.phase(), Phase::Question(QuestionStep::Running { .. }));
+    let other = match stamped.command {
+        Command::Next => Command::CloseQuestion,
+        Command::CloseQuestion => Command::Next,
+        _ => return,
+    };
+    if before.rules_version() < 10 || !running {
+        return;
+    }
+    let mut ended_otherwise = before.clone();
+    let effects = ended_otherwise.apply(&Stamped { at_ms: stamped.at_ms, command: other.clone() });
+    assert_eq!(&effects, result, "{other:?} ended the question otherwise than {:?}", stamped.command);
+    assert_eq!(&ended_otherwise, after, "{other:?} left another show than {:?}", stamped.command);
+}
+
+/// From rules version 10 a joker can be played on every slide Next leaves
+/// for a question that has not ended (SF-8), so on the slide just before
+/// it (`Game::joker_slide`), an interim final ranking shown in full too.
+fn check_joker_before_question(before: &Game, after: &Game, stamped: &Stamped) {
+    let left_for_question = matches!(stamped.command, Command::Next)
+        && before.rules_version() >= 10
+        && before.controls().next_step.is_some_and(|step| matches!(step, NextStep::NextSlide | NextStep::StartQuiz))
+        && matches!(after.phase(), Phase::Question(QuestionStep::Ready | QuestionStep::Running { .. }));
+    if left_for_question {
+        assert_eq!(before.joker_slide(), Some(after.slide_index()), "no joker could be played before the question, in {:?}", before.phase());
     }
 }
 

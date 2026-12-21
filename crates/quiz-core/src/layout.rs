@@ -191,6 +191,12 @@ pub(crate) mod lenient_items {
             _ => None,
         })
     }
+
+    /// Whether `item`, an object of a layout as its file has it, reads, so
+    /// `deserialize` keeps it in its place among those that do.
+    pub fn reads(item: &serde_json::Value) -> bool {
+        LayoutItem::deserialize(item).is_ok()
+    }
 }
 
 #[cfg(test)]

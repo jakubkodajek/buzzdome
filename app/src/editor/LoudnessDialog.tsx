@@ -5,21 +5,32 @@ import { LOUDNESS_TARGETS, type Loudness, type LoudnessTarget } from "../audio/l
 import { measureParts } from "../audio/measure";
 import { decibels } from "../format";
 import { mediaFileName, mediaUrl } from "../media";
-import type { Quiz } from "../types";
+import { useLatest } from "../hooks";
+import type { Quiz, SoundClip } from "../types";
 import { Dialog, Select } from "./controls";
-import { LOUDNESS_STATUS_KEYS, LOUDNESS_TARGET_KEYS, normalizedGain, readLoudnessTarget, unreadSound, writeLoudnessTarget, type UnreadSound } from "./normalize";
+import { LOUDNESS_STATUS_KEYS, LOUDNESS_TARGET_KEYS, normalizedGain, playsMeasured, readLoudnessTarget, unreadSound, writeLoudnessTarget, type UnreadSound } from "./normalize";
 
 interface LoudnessDialogProps {
   quiz: Quiz;
   /** Folder the quiz's media references resolve against. */
   mediaRoot: string;
-  /** Sets the loudness gain of the sounds on these slides (by id), as one undo step. */
-  onApply: (gains: Map<string, number>) => void;
+  /** Sets the loudness gain of the sounds on these slides (by id), as one undo step, where each still plays the file and part measured. */
+  onApply: (gains: Map<string, { gainDb: number; sound: Measurement["sound"] }>) => void;
   onClose: () => void;
 }
 
 /** A measured sound: its loudness, or why it was not measured. */
 type Measured = Loudness | UnreadSound;
+/** A slide's measured sound, with the file and part it was measured on. */
+interface Measurement {
+  sound: Pick<SoundClip, "file" | "part">;
+  result: Measured;
+}
+
+/** What `measurement` says of `sound`: nothing once the slide plays another file or part (an AI reply changed it meanwhile). */
+function measuredOf(measurement: Measurement | undefined, sound: SoundClip): Measured | undefined {
+  return measurement && playsMeasured(sound, measurement.sound) ? measurement.result : undefined;
+}
 
 /**
  * Measures every sound of the quiz and evens them out to one loudness
@@ -31,7 +42,9 @@ export function LoudnessDialog({ quiz, mediaRoot, onApply, onClose }: LoudnessDi
   const { t, lang } = useApp();
   const rows = useMemo(() => quiz.slides.flatMap((slide, i) => (slide.sound ? [{ id: slide.id, n: i + 1, sound: slide.sound }] : [])), [quiz]);
   const [target, setTarget] = useState<LoudnessTarget>(readLoudnessTarget);
-  const [measured, setMeasured] = useState<ReadonlyMap<string, Measured>>(new Map());
+  const [measured, setMeasured] = useState<ReadonlyMap<string, Measurement>>(new Map());
+  // What is measured already, so a change of the quiz while the window is open measures only what it changed.
+  const latestMeasured = useLatest(measured);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
 
   // One file at a time, each decoded once however many slides play it, so
@@ -39,15 +52,16 @@ export function LoudnessDialog({ quiz, mediaRoot, onApply, onClose }: LoudnessDi
   useEffect(() => {
     let alive = true;
     void (async () => {
-      for (const file of new Set(rows.map((row) => row.sound.file))) {
-        const results = new Map<string, Measured>();
-        const playing = rows.filter((r) => r.sound.file === file);
+      const waiting = rows.filter((row) => measuredOf(latestMeasured.current.get(row.id), row.sound) === undefined);
+      for (const file of new Set(waiting.map((row) => row.sound.file))) {
+        const results = new Map<string, Measurement>();
+        const playing = waiting.filter((r) => r.sound.file === file);
         try {
           const loudness = await measureParts(await decodeAudioFile(mediaUrl(mediaRoot, file)), playing.map((row) => row.sound.part));
-          playing.forEach((row, i) => results.set(row.id, loudness[i]));
+          playing.forEach((row, i) => results.set(row.id, { sound: row.sound, result: loudness[i] }));
         } catch (error) {
           console.error("loudness:", error);
-          for (const row of playing) results.set(row.id, unreadSound(error));
+          for (const row of playing) results.set(row.id, { sound: row.sound, result: unreadSound(error) });
         }
         if (!alive) return;
         setMeasured((done) => new Map([...done, ...results]));
@@ -56,10 +70,10 @@ export function LoudnessDialog({ quiz, mediaRoot, onApply, onClose }: LoudnessDi
     return () => {
       alive = false;
     };
-  }, [rows, mediaRoot]);
+  }, [rows, mediaRoot, latestMeasured]);
 
   const results = rows.map((row) => {
-    const loudness = measured.get(row.id);
+    const loudness = measuredOf(measured.get(row.id), row.sound);
     const read = typeof loudness === "object" ? loudness : null;
     const change = read ? normalizedGain(row.sound.gainDb, read, target) : null;
     /** The new gain; null when it stays. */
@@ -67,10 +81,12 @@ export function LoudnessDialog({ quiz, mediaRoot, onApply, onClose }: LoudnessDi
     const status = change?.status ?? (typeof loudness === "string" ? loudness : null);
     return { ...row, loudness, read, change, status, gainDb, ticked: gainDb !== null && !unticked.has(row.id) };
   });
-  const done = measured.size === rows.length;
+  // Counted by the rows as they are now: a slide removed or given another sound meanwhile counts as it is.
+  const measuredCount = results.filter((row) => row.loudness !== undefined).length;
+  const done = measuredCount === rows.length;
   const apply = () => {
     writeLoudnessTarget(target);
-    onApply(new Map(results.flatMap((row) => (row.ticked && row.gainDb !== null ? [[row.id, row.gainDb]] : []))));
+    onApply(new Map(results.flatMap((row) => (row.ticked && row.gainDb !== null ? [[row.id, { gainDb: row.gainDb, sound: row.sound }]] : []))));
     onClose();
   };
 
@@ -81,7 +97,7 @@ export function LoudnessDialog({ quiz, mediaRoot, onApply, onClose }: LoudnessDi
       onClose={onClose}
       footer={
         <>
-          <span className="dialog-status" role="status">{done ? t("loudnessDone", { n: rows.length }) : t("loudnessMeasuring", { done: measured.size, n: rows.length })}</span>
+          <span className="dialog-status" role="status">{done ? t("loudnessDone", { n: rows.length }) : t("loudnessMeasuring", { done: measuredCount, n: rows.length })}</span>
           <span className="spacer" />
           <button type="button" className="primary" disabled={!done || !results.some((row) => row.ticked)} onClick={apply}>
             {t("apply")}

@@ -278,6 +278,11 @@ describe("pointerFocusToDrop", () => {
     expect(pointerFocusToDrop(element("IMG", { inside: radio }) as unknown as EventTarget)).toBe(radio);
   });
 
+  it("lets go of a control that is a button by its role only, such as a buzzer chip, which takes Space itself", () => {
+    const chip = { tagName: "SPAN", closest: (selector: string) => (selector === '[role="button"]' ? chip : null) };
+    expect(pointerFocusToDrop(chip as unknown as EventTarget)).toBe(chip);
+  });
+
   it("keeps the focus of any other control", () => {
     for (const target of [element("BUTTON"), element("INPUT", { type: "text" }), element("INPUT", { type: "number" }), element("SELECT")]) {
       expect(pointerFocusToDrop(target as unknown as EventTarget)).toBeNull();

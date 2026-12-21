@@ -7,8 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "../app-context";
 import { useLatest, useLightsStatus, useReceiverInfo } from "../hooks";
 import type { StringKey, Translate } from "../i18n";
-import { awaitsAnswer, outputErrorText, receiverStatusText } from "../messages";
-import type { LightsStatus, ReceiverInfo } from "../types";
+import { connectedHearing, outputErrorText, receiverStatusText } from "../messages";
+import type { LightsStatus, ReceiverInfo, ReceiverStatus } from "../types";
 
 /** A part of the hardware the status bar names, with the tab that shows and puts it right. */
 export interface HardwareChip {
@@ -20,24 +20,55 @@ export interface HardwareChip {
   detail: string | null;
 }
 
-/** Whether the receiver hears the buzzers now. */
+/** Whether the receiver hears the buzzers now: connected, answering, and through a protocol that reads their buttons. */
 export function receiverReady(info: ReceiverInfo | null): boolean {
-  return info?.status?.kind === "connected" && !awaitsAnswer(info.status.protocol);
+  return info?.status?.kind === "connected" && connectedHearing(info.status.protocol) === "hears";
+}
+
+/** The status line's look of a connected receiver by what it hears. */
+const CONNECTED_LOOK = { awaiting: "searching", noButtons: "warn", hears: "connected" } as const;
+
+/**
+ * The look of the Receiver tab's status line: green only while the receiver
+ * hears the buzzers, a warning for one connected that reads no button, blue
+ * while it is waited for, red when it fails.
+ */
+export function receiverLook(status: ReceiverStatus | null): "connected" | "warn" | "searching" | "error" | "off" {
+  switch (status?.kind) {
+    case "connected":
+      return CONNECTED_LOOK[connectedHearing(status.protocol)];
+    case "looking":
+    case "searching":
+      return "searching";
+    case "error":
+      return "error";
+    default:
+      return "off";
+  }
 }
 
 /**
- * The receiver's chip: when it fails, waits for its base station, or is
- * gone after it worked (`wasReady`). One that was never plugged in, is
+ * The receiver's chip: when it fails, waits for its base station, reads
+ * no button (a device chosen by mistake, say), or is gone after it worked
+ * (`wasReady`). One that was never plugged in, is
  * closed or is not available on this computer gives none: a show plays
  * without hardware, and the check before the show said so.
  */
 export function receiverChip(t: Translate, info: ReceiverInfo | null, wasReady: boolean): HardwareChip | null {
   const status = info?.status;
   if (!info || !status) return null;
-  const chip = (label: StringKey): HardwareChip => ({ tab: "receiver", tone: "warn", label, detail: receiverStatusText(t, status, info.platform) });
+  const text = receiverStatusText(t, status, info.platform);
+  const chip = (label: StringKey, more?: StringKey): HardwareChip => ({ tab: "receiver", tone: "warn", label, detail: more ? `${text}. ${t(more)}` : text });
   switch (status.kind) {
     case "connected":
-      return awaitsAnswer(status.protocol) ? chip("receiverChipNotReady") : null;
+      switch (connectedHearing(status.protocol)) {
+        case "awaiting":
+          return chip("receiverChipNotReady");
+        case "noButtons":
+          return chip("receiverChipNoButtons", "receiverNoButtons");
+        default:
+          return null;
+      }
     case "error":
       return chip("receiverChipFailed");
     case "looking":

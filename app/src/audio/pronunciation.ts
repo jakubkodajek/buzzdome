@@ -84,9 +84,9 @@ function wordPattern(word: string): string {
   const text = word.normalize("NFC").trim();
   const exact = caseSensitive(text);
   const body = text
-    .split(/\s+/u)
+    .split(/[\s\u0085]+/u)
     .map((part) => [...part].map((c) => charPattern(c, exact)).join(""))
-    .join("\\s+");
+    .join("[\\s\\u0085]+");
   const edge = (c: string | undefined) => (c === undefined || !/[\p{L}\p{N}]/u.test(c) ? "" : "[\\p{L}\\p{N}]");
   const chars = [...text];
   const before = edge(chars[0]);

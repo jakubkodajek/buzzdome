@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n";
 import type { DeviceInfo, LightsStatus, ReceiverInfo, ReceiverStatus } from "../types";
-import { lightsChips, lightsWork, receiverChip, receiverReady } from "./hardware-status";
+import { lightsChips, lightsWork, receiverChip, receiverLook, receiverReady } from "./hardware-status";
 
 const t = translator("en");
 const device: DeviceInfo = { path: "1", vendorId: 0x1234, productId: 0x5678, manufacturer: null, product: "Base", serialNumber: null, usagePage: 1, usage: 4, interfaceNumber: 0 };
@@ -9,6 +9,23 @@ const info = (status: ReceiverStatus | null) => ({ status, platform: "windows" }
 const connected: ReceiverStatus = { kind: "connected", device, protocol: { type: "enjoy303s", answered: true }, hasLights: true, learnable: false };
 const waiting: ReceiverStatus = { ...connected, protocol: { type: "enjoy303s", answered: false } };
 const looking: ReceiverStatus = { kind: "looking" };
+
+describe("receiverLook", () => {
+  it("is green only for a receiver that hears the buzzers, a warning for one that reads no button", () => {
+    expect(receiverLook(connected)).toBe("connected");
+    expect(receiverLook({ ...connected, protocol: { type: "learned", buttons: 4 } })).toBe("connected");
+    expect(receiverLook({ ...connected, protocol: { type: "rawOnly" } })).toBe("warn");
+    expect(receiverLook({ ...connected, protocol: { type: "learned", buttons: 0 } })).toBe("warn");
+  });
+
+  it("is blue while the receiver is waited for, red when it fails, plain when off or not loaded", () => {
+    expect(receiverLook(waiting)).toBe("searching");
+    expect(receiverLook(looking)).toBe("searching");
+    expect(receiverLook({ kind: "error", problem: "cannotOpen", detail: "access denied" })).toBe("error");
+    expect(receiverLook({ kind: "off" })).toBe("off");
+    expect(receiverLook(null)).toBe("off");
+  });
+});
 
 describe("receiverChip", () => {
   it("says nothing while the receiver hears the buzzers, or before it is loaded", () => {
@@ -22,6 +39,19 @@ describe("receiverChip", () => {
     expect(receiverChip(t, info(waiting), false)).toMatchObject({ tab: "receiver", tone: "warn", label: "receiverChipNotReady" });
     const failed: ReceiverStatus = { kind: "error", problem: "cannotOpen", detail: "access denied" };
     expect(receiverChip(t, info(failed), false)).toMatchObject({ tab: "receiver", tone: "warn", label: "receiverChipFailed" });
+  });
+
+  it("names a receiver connected through a protocol that reads no button: raw reports only, or learned with none", () => {
+    const rawOnly: ReceiverStatus = { ...connected, protocol: { type: "rawOnly" } };
+    const noneLearned: ReceiverStatus = { ...connected, protocol: { type: "learned", buttons: 0 } };
+    for (const status of [rawOnly, noneLearned]) {
+      expect(receiverReady(info(status))).toBe(false);
+      expect(receiverChip(t, info(status), false)).toMatchObject({ tab: "receiver", tone: "warn", label: "receiverChipNoButtons" });
+    }
+    expect(receiverChip(t, info(rawOnly), false)?.detail).toBe(`Connected: Base (1234:5678), protocol: raw reports only. ${t("receiverNoButtons")}`);
+    const learned: ReceiverStatus = { ...connected, protocol: { type: "learned", buttons: 4 } };
+    expect(receiverReady(info(learned))).toBe(true);
+    expect(receiverChip(t, info(learned), true)).toBeNull();
   });
 
   it("names one unplugged after it worked, not one never plugged in, closed or not available here", () => {

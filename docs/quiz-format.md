@@ -122,7 +122,7 @@ app.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schemaVersion` | number | `6` when a slide has a free [`layout`](#free-layout), else `5`, so a quiz without one still opens in apps from before version 6. Version 1 to 5 files open with the same meaning (see Versioning); a file with a higher version is refused with a message. |
+| `schemaVersion` | number | `6` when a slide has a free [`layout`](#free-layout), else `5`, so a quiz without one still opens in apps from before version 6. Version 1 to 5 files open with the same meaning (see Versioning); a file with a higher version, or with no whole number from 1 here, is refused with a message. |
 | `title` | text | Shown on the welcome screen and in the Director. |
 | `theme` | text or `null` | Id of the look of the screens (`builtin.classic`, `builtin.studio`, `builtin.night`, `builtin.showtime`, `builtin.neon`, `builtin.daylight`, `builtin.aurora`, `builtin.sunset`, `builtin.chalkboard`, `builtin.gala`, `builtin.bakchus`, `builtin.bakchus-contours`, later installed themes, such as those an AI assistant made with `save_theme`, spec 5.2). Missing, `null` or not installed: the default look, so a quiz never fails to open or play over it. A value that is not a theme id (dot-separated parts of lower-case letters, digits, `-` and `_`, at least two parts, at most 100 bytes) reads as missing. |
 | `slides` | list | The show in order. |
@@ -638,10 +638,14 @@ separated by `;`: `intro.mp4{start-at=00:00:05;loop=false}`. Times are
 
 Export leaves the answer time, points and penalty empty where they are
 the defaults, writes only the settings that differ from these defaults, every
-media file next to the CSV file under its own name (numbered when another
-file has it), and the right answers in brackets, so an exported quiz
+media file a cell names next to the CSV file under its own name (numbered
+when another file has it; the welcome screen's, the quiz sounds', the
+categories' and free-layout pictures have no column and stay in the quiz),
+and the right answers in brackets, so an exported quiz
 imports as it was, except that every right answer comes back with all of
-the points (the sheet has no column for a share). A cell a spreadsheet program would run as a formula
+the points (the sheet has no column for a share) and a section title on
+several lines comes back on one: the first line of a section's cell is its
+title, so export joins the title's lines with spaces. A cell a spreadsheet program would run as a formula
 (starting with `=`, `@`, a tab, or `+` or `-` not followed by just a
 number) gets a leading `'`, so it opens as text; the import takes it off.
 So does a wrong answer that is itself in brackets (after any `'`s it

@@ -157,7 +157,7 @@ function DirectorLayout({ testRun, onEditor }: { testRun: boolean; onEditor: (as
   const look = useDirectorLook();
   const launch = useLaunchCheckSetting();
   const [tab, setTab] = useState<Tab>("questions");
-  useStepShown(view);
+  const firstStep = useStepShown(view);
   // M and the remote's projector key: during a show they only open the projector, and say how to close it.
   const showRuns = view !== null;
   const { isOpen, toggle } = projector;
@@ -209,11 +209,12 @@ function DirectorLayout({ testRun, onEditor }: { testRun: boolean; onEditor: (as
   ];
 
   return (
-    // `data-step`: the step on screen, which the E2E tests wait for before a step press (StepGuard.shown).
+    // `data-step`: the step on screen, which the E2E tests wait for before a step press (StepGuard.shown);
+    // `data-first-step` while it is a show's first, after which the guard waits longer (FIRST_STEP_PAUSE_MS).
     // Each part below has its own error boundary: one that fails to render
     // leaves the rest of the window, and the hooks above (the show's keys,
     // the remote, the sounds), working.
-    <div className={look.dark ? "director dark" : "director"} data-step={view?.stepNo}>
+    <div className={look.dark ? "director dark" : "director"} data-step={view?.stepNo} data-first-step={firstStep || undefined}>
       {/* The commands cannot just vanish: they say they failed and try again (the keys work meanwhile). */}
       <ErrorBoundary
         fallback={(message, retry) => (

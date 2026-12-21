@@ -174,10 +174,10 @@ impl ModelFiles {
 pub(crate) struct Unpacking<'a>(&'a AppHandle);
 
 impl<'a> Unpacking<'a> {
-    /// Marks it, unless a show runs.
+    /// Marks it, unless a show runs or an update is being installed.
     pub(crate) fn begin(app: &'a AppHandle) -> CmdResult<Unpacking<'a>> {
         let mut inner = crate::lock_show(app);
-        crate::refuse_show(&inner)?;
+        inner.may_begin_disk_work()?;
         inner.voice_unpacking += 1;
         Ok(Unpacking(app))
     }
