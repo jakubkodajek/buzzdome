@@ -62,5 +62,9 @@ preview); these are the conventions it rests on.
   ESLint refuses them; use the show clock and `confirmAction` (`confirm.ts`).
 - Every visible text is a key in `i18n.ts` in Czech and English. No trademarked
   names (`AGENTS.md`, Rules).
+- Every window works from 960x600 to an ultrawide monitor: rows wrap, long
+  names wrap or end in an ellipsis, nothing lies over anything else. The
+  macOS app is WebKit: a part with a set size in an `inline-flex` parent
+  takes `width`, not `flex-basis`, and a column of fieldsets is a grid.
 - A part that can grow scrolls in its own box; never `overflow: hidden` on a window
   or bar (`buzzdome-layout`).
