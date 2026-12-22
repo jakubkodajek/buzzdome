@@ -1212,6 +1212,11 @@
   background: var(--backdrop);
 }
 
+/* Its parts keep their height and the box scrolls: squeezed, one would run over the next. */
+.preview > * {
+  flex: none;
+}
+
 /* Over the preview of a slide that is not the one on the projector. */
 .preview-ahead {
   display: flex;
