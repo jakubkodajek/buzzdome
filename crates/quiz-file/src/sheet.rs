@@ -6,7 +6,7 @@
 
 use crate::{place_file, write_atomic, Context, FileAction, MediaSource, QuizFileError, Result};
 use calamine::{open_workbook_auto, Data, DataRef, Reader, SheetType, SheetVisible, Sheets, XlsxError};
-use quiz_core::{defused, export_table, exported_media, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, Quiz, QuizLanguage, Slide, Table, TypedCell};
+use quiz_core::{defused, export_table, exported_media, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, MediaKind, Quiz, QuizLanguage, Slide, Table, TypedCell};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -62,7 +62,8 @@ pub struct SheetExport {
     /// Media the quiz names that are not in it: their cells stay empty.
     pub missing: Vec<String>,
     /// Media the quiz names outside its media folder (an absolute path, a
-    /// `..`), never read: their cells stay empty.
+    /// `..`), or that are no picture, sound or video by their name, never
+    /// read: their cells stay empty.
     pub refused: Vec<String>,
     /// The sheet rows of questions with answers but none correct, which an
     /// import of the sheet would give a correct answer.
@@ -664,8 +665,9 @@ pub fn export_sheet(quiz: &Quiz, root: &Path, dest: &Path, separator: u8, langua
     let mut names = BTreeMap::new();
     let (mut missing, mut refused) = (Vec::new(), Vec::new());
     for reference in exported_media(quiz) {
-        // A quiz file can name any path; only its own media are copied out.
-        if !is_safe_reference(reference) {
+        // A quiz file can name any path and hold any file; only its own
+        // media are copied out, never a program next to the sheet.
+        if !is_safe_reference(reference) || MediaKind::of(reference).is_none() {
             refused.push(reference.to_string());
             continue;
         }
@@ -1154,6 +1156,28 @@ mod tests {
         assert_eq!(report, SheetExport { media: 0, missing: Vec::new(), refused, unmarked: Vec::new() });
         let written: Vec<_> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(written, ["quiz.csv"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_export_copies_only_pictures_sounds_and_videos() {
+        let dir = temp_dir("export-type");
+        let (root, out) = (dir.join("draft"), dir.join("out"));
+        fs::create_dir_all(root.join("media")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let slides = ["media/film.exe", "media/flag.png", "media/photo.png.lnk"].iter().enumerate().map(|(i, file)| {
+            fs::write(root.join(file), b"content").unwrap();
+            let mut slide = Slide::new(format!("s{i}"), SlideContent::Billboard { title: "Round".into(), text: String::new() });
+            slide.picture = Some(file.to_string());
+            slide
+        });
+        let quiz = Quiz::new("Quiz", slides.collect());
+
+        let report = export_sheet(&quiz, &root, &out.join("quiz.csv"), b';', QuizLanguage::Cs).unwrap();
+        assert_eq!(report.refused, ["media/film.exe", "media/photo.png.lnk"]);
+        let mut written: Vec<_> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+        written.sort();
+        assert_eq!(written, ["flag.png", "quiz.csv"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

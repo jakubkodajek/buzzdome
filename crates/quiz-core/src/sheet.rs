@@ -1023,13 +1023,18 @@ pub fn rows_without_correct(quiz: &Quiz) -> Vec<u32> {
 }
 
 /// Whether a spreadsheet program would take `cell` for a formula, which can
-/// run commands when the sheet is opened: it starts with `=`, `@`, a tab, a
-/// carriage return, or `+` or `-` not followed by just a number.
+/// run commands when the sheet is opened: it starts with a tab or a line
+/// end, or, after any spaces, with `=`, `@`, or `+` or `-` not followed by
+/// just a number, also full-width as Japanese programs read them (OWASP,
+/// "CSV Injection").
 fn looks_like_formula(cell: &str) -> bool {
-    let mut chars = cell.chars();
+    if cell.starts_with(['\t', '\r', '\n']) {
+        return true;
+    }
+    let mut chars = cell.trim_start().chars();
     match chars.next() {
-        Some('=' | '@' | '\t' | '\r') => true,
-        Some('+' | '-') => {
+        Some('=' | '@' | '＝' | '＠') => true,
+        Some('+' | '-' | '＋' | '－') => {
             let rest = chars.as_str();
             !rest.starts_with(|c: char| c.is_ascii_digit()) || !rest.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
         }
@@ -1756,6 +1761,17 @@ mod tests {
         let imported = import_tables(&[Table { name: String::new(), first_row: 1, rows, ..Table::default() }], &[], 3).unwrap();
         let back = &imported.slides[0].1;
         assert_eq!((question(back), &back.notes), (question(&quiz.slides[0]), &quiz.slides[0].notes));
+    }
+
+    #[test]
+    fn every_start_a_spreadsheet_reads_as_a_formula_is_defused() {
+        for cell in ["=1+1", "+1+1", "-1+1", "@SUM(1)", "\t=1", "\r=1", "\n=1", "＝1+1", "＋1+1", "－1+1", "＠SUM(1)", " =1+1", "\u{a0}=1+1"] {
+            assert_eq!(defused(cell.into()), format!("'{cell}"), "{cell:?}");
+            assert_eq!(undefused(&defused(cell.into())), cell);
+        }
+        for cell in ["", " ", "-5", "+3,5", "1=1", "a@b.cz", " a"] {
+            assert_eq!(defused(cell.into()), cell, "{cell:?}");
+        }
     }
 
     #[test]
