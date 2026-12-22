@@ -1053,7 +1053,9 @@ fn needs_quote(cell: &str) -> bool {
 
 /// A cell for export: one that looks like a formula gets a leading `'`, so
 /// a spreadsheet program shows it as text; the import takes it off again.
+/// Its line breaks become `\n`, as the import reads them.
 pub fn defused(cell: String) -> String {
+    let cell = if cell.contains("\r\n") { cell.replace("\r\n", "\n") } else { cell };
     if needs_quote(&cell) { format!("'{cell}") } else { cell }
 }
 
@@ -1782,11 +1784,13 @@ mod tests {
         // Every text of up to four of these characters.
         let mut cells = vec![String::new()];
         for _ in 0..4 {
-            let longer: Vec<String> = cells.iter().flat_map(|cell| ["'", " ", "\t", "\n", "\u{a0}", "=", "-", "5", "a"].map(|c| format!("{cell}{c}"))).collect();
+            let longer: Vec<String> = cells.iter().flat_map(|cell| ["'", " ", "\t", "\n", "\r\n", "\u{a0}", "=", "-", "5", "a"].map(|c| format!("{cell}{c}"))).collect();
             cells.extend(longer);
         }
         for cell in cells {
-            assert_eq!(undefused(defused(cell.clone()).trim()).trim(), cell.trim(), "{cell:?}");
+            // The CSV reader turns a `\r\n` in a cell into `\n`.
+            let read = defused(cell.clone()).replace("\r\n", "\n");
+            assert_eq!(undefused(read.trim()).trim(), cell.replace("\r\n", "\n").trim(), "{cell:?}");
         }
     }
 

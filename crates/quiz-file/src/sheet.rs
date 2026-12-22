@@ -337,11 +337,11 @@ fn sheet_table(workbook: &mut Sheets<BufReader<fs::File>>, name: String, room: R
     }
 }
 
-/// Whether a formula's text is an error as LibreOffice words it, in any
-/// language: `#N/A`, `#DIV/0!`, `#NAME?`, `Err:502`, `Chyba:502`.
+/// Whether a formula's text is an error as LibreOffice words it: `#N/A`,
+/// `#DIV/0!`, `#NAME?`, `Err:502`, `Chyba:502`; not `#FF0000`.
 fn is_error_text(text: &str) -> bool {
     if let Some(name) = text.strip_prefix('#') {
-        return name.chars().any(char::is_alphabetic) && !name.contains(|c: char| c.is_whitespace() || c.is_lowercase());
+        return name == "N/A" || name.len() > 1 && name.ends_with(['!', '?']) && !name.contains(|c: char| c.is_whitespace() || c.is_lowercase());
     }
     let number = text.strip_prefix("Err:").or_else(|| text.strip_prefix("Chyba:"));
     number.is_some_and(|number| number.len() == 3 && number.chars().all(|c| c.is_ascii_digit()))
@@ -1302,10 +1302,10 @@ mod tests {
             format!(r#"<table:table-cell table:formula="of:=1/0" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>{value}</text:p></table:table-cell>"#)
         };
         let row = |cells: &[String]| format!("<table:table-row>{}</table:table-row>", cells.concat());
-        let formula = r#"<table:table-cell table:formula="of:=&quot;#1 hit&quot;" office:value-type="string" calcext:value-type="string"><text:p>#1 hit</text:p></table:table-cell>"#;
+        let formula = |value: &str| format!(r#"<table:table-cell table:formula="of:=[.A9]" office:value-type="string" calcext:value-type="string"><text:p>{value}</text:p></table:table-cell>"#);
         let rows = [
-            row(&["Q", "A", "B", "C", "D", "E"].map(text)),
-            row(&[text("Error?"), text("#N/A"), error("#DIV/0!"), error("#N/A"), error("Err:502"), formula.to_string()]),
+            row(&["Q", "A", "B", "C", "D", "E", "F"].map(text)),
+            row(&[text("Error?"), text("#N/A"), error("#DIV/0!"), error("#N/A"), error("Err:502"), formula("#1 hit"), formula("#FF0000")]),
         ];
         let content = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet><table:table table:name="Round">{}</table:table></office:spreadsheet></office:body></office:document-content>"#,
@@ -1319,7 +1319,7 @@ mod tests {
         }
         zip.finish().unwrap();
         // The text a quiz writer typed stays, a formula's error does not.
-        assert_eq!(read_tables(&path).unwrap()[0].rows[1], ["Error?", "#N/A", "", "", "", "#1 hit"]);
+        assert_eq!(read_tables(&path).unwrap()[0].rows[1], ["Error?", "#N/A", "", "", "", "#1 hit", "#FF0000"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
