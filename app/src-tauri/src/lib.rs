@@ -182,17 +182,35 @@ fn https_agent(max_redirects: u32, timeout: std::time::Duration) -> ureq::Agent 
     ureq::Agent::config_builder().https_only(true).max_redirects(max_redirects).timeout_global(Some(timeout)).build().into()
 }
 
-/// The whole of `body`, refused when it is longer than `max` bytes. `ureq`
-/// counts its own limit as received, so a small compressed reply could
-/// still unpack to gigabytes.
+/// The whole of `body`, refused when it is longer than `max` bytes (`AtMost`).
 fn read_at_most(body: &mut ureq::Body, max: u64) -> Result<Vec<u8>, ureq::Error> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    body.with_config().limit(max).reader().take(max + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max {
-        return Err(ureq::Error::BodyExceedsLimit(max));
-    }
+    AtMost::new(body.with_config().limit(max).reader(), max).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Reads a reply and fails once it is longer than `max` bytes, so that a cut
+/// one never reads as whole. `ureq` counts its own limit as received, so a
+/// small compressed reply could still unpack to gigabytes.
+struct AtMost<R> {
+    reader: R,
+    max: u64,
+    left: u64,
+}
+
+impl<R> AtMost<R> {
+    fn new(reader: R, max: u64) -> AtMost<R> {
+        AtMost { reader, max, left: max }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for AtMost<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.reader.read(buffer)?;
+        self.left = self.left.checked_sub(read as u64).ok_or_else(|| ureq::Error::BodyExceedsLimit(self.max).into_io())?;
+        Ok(read)
+    }
 }
 
 /// The show state. The app's locks are taken in one order: the editor's

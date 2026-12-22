@@ -28,7 +28,7 @@ use quiz_ai::quiz_edits::{self, QuizChange};
 use quiz_core::{QuizLanguage, Theme};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -586,8 +586,7 @@ fn ask(model: &LocalModel, server: &Server, body: Value, cancelled: &AtomicBool,
             }
         }
     }
-    // The first limit counts bytes as received, the second as unpacked (`read_at_most`).
-    let reader = response.into_body().into_with_config().limit(MAX_REPLY_BYTES).reader().take(MAX_REPLY_BYTES);
+    let reader = crate::AtMost::new(response.into_body().into_with_config().limit(MAX_REPLY_BYTES).reader(), MAX_REPLY_BYTES);
     asking::read_stream(BufReader::new(reader), cancelled, reading, progress, stream_failed)
 }
 
@@ -661,7 +660,7 @@ mod tests {
     use super::*;
     use quiz_ai::local_model::{Attachment, AttachmentContent, DEFAULT_URL};
     use quiz_core::QuizLanguage;
-    use std::io::{BufRead, Write};
+    use std::io::{BufRead, Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
 
@@ -837,27 +836,58 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
+    /// `text` as one gzip member; members may follow each other in one file (RFC 1952).
+    fn gzip(text: &[u8]) -> Vec<u8> {
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gzip.write_all(text).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    /// A server on this computer that answers one request with the compressed `body`.
+    fn gzip_server(kind: &'static str, body: Vec<u8>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut line, mut length) = (String::new(), 0);
+            while line != "\r\n" {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        });
+        url
+    }
+
+    #[test]
+    fn a_streamed_reply_that_unpacks_past_the_limit_fails_rather_than_reads_as_whole() {
+        // A piece of text, then empty lines, which count for nothing in the reply but its bytes.
+        let start = gzip(sse(&["Most"]).replace("data: [DONE]\n\n", "").as_bytes());
+        let lines = gzip(&[b'\n'; 1 << 16]);
+        let reply = |unpacked: u64| {
+            let body = [start.clone(), lines.repeat((unpacked >> 16) as usize)].concat();
+            assert!((body.len() as u64) < MAX_REPLY_BYTES);
+            ask_server(&gzip_server("text/event-stream", body)).0
+        };
+        assert_eq!(reply(1 << 16), Ok(("Most".to_string(), false)));
+        let past = reply(MAX_REPLY_BYTES);
+        assert!(past.is_err(), "{past:?}");
+    }
+
     #[test]
     fn a_page_that_unpacks_past_the_limit_is_not_read() {
-        // Each repetition is one gzip member of 64 KiB of spaces; members follow each other in one file (RFC 1952).
-        let member = {
-            let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-            gzip.write_all(&[b' '; 1 << 16]).unwrap();
-            gzip.finish().unwrap()
-        };
+        let member = gzip(&[b' '; 1 << 16]);
         let page = |unpacked: u64| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}/", listener.local_addr().unwrap());
             let body = member.repeat((unpacked >> 16) as usize);
             assert!((body.len() as u64) < web_page::MAX_PAGE_BYTES);
-            std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-                while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-            });
+            let url = gzip_server("text/html", body);
             fetch_html(&url, &[Url::parse(&url).unwrap()]).map(|(_, html)| html.len() as u64)
         };
         assert_eq!(page(web_page::MAX_PAGE_BYTES), Some(web_page::MAX_PAGE_BYTES));
