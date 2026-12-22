@@ -175,6 +175,14 @@ function inspect(bars) {
   // page through, the ribbon of a narrow window, and the example sheet.
   const PAGED = ".theme-gallery";
   const SCROLLS_SIDEWAYS = ".ribbon-body, .sheet-example";
+  /** Whether `el` is a part of `header`'s own table, in a box scrolled down, and `header` stays put over it. */
+  const scrolledUnder = (el, header) => {
+    if (!header || getComputedStyle(header).position !== "sticky" || header.closest("tr").contains(el) || !header.closest("table").contains(el)) return false;
+    for (let a = header.parentElement; a; a = a.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(a).overflowY)) return a.scrollTop > 0;
+    }
+    return false;
+  };
   const controls = document.querySelectorAll("button, input, select, textarea, a[href], [role=tab]");
   for (const el of controls) {
     const style = getComputedStyle(el);
@@ -192,7 +200,7 @@ function inspect(bars) {
     const hit = document.elementFromPoint(x, y);
     if (!hit || el.contains(hit) || hit.contains(el)) continue;
     // A row that has scrolled under its table's header.
-    if (getComputedStyle(hit.closest("th") ?? hit).position === "sticky" && !hit.closest("th")?.closest("tr")?.contains(el)) continue;
+    if (scrolledUnder(el, hit.closest("th"))) continue;
     // A label or wrapper drawn around the control is the control's own.
     if (hit.closest("label") && hit.closest("label").contains(el)) continue;
     // Toasts and popups float over the window on purpose.
@@ -490,7 +498,7 @@ async function eachTab(page, selector, visit) {
 for (const size of SIZES) {
   for (const lang of LANGS) {
     if (!only || only === "director") {
-      for (const scene of ["none", "lobby", "running", "longCrowdRunning", "longCrowdQueue"]) {
+      for (const scene of ["none", "lobby", "running", "crowded", "longCrowdRunning", "longCrowdQueue"]) {
         for (const dark of [false, true]) {
           const { page, visit, errors, close } = await check(`director scene=${scene}${dark ? " dark" : ""}`, `/preview.html?window=director&scene=${scene}`, size, lang);
           if (dark) await page.evaluate(() => document.querySelector(".director")?.classList.add("dark"));

@@ -44,6 +44,8 @@ export async function launchWebKit() {
     }
   };
   process.on("exit", stop);
+  // Node ends without `exit` when a signal stops it.
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
   const call = async (method, path, body) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, body: body && JSON.stringify(body) });
     const { value } = await response.json();

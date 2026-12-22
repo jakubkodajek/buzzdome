@@ -23,7 +23,7 @@ preview.
    points at another dev server). It needs Playwright: the cloud container
    has it; elsewhere `npm i -g playwright && npx playwright install chromium`.
 3. It opens each Director tab with no show, in the lobby, while a
-   question runs (also with 20 long team names, and a long buzz queue), light and dark, in Czech and English; each ribbon tab, properties page and
+   question runs (also with sound, reading and video, with 20 long team names, and a long buzz queue), light and dark, in Czech and English; each ribbon tab, properties page and
    File page (quiz settings, AI assistants, ...) of the editor; and every projector scene of
    `app/src/dev/preview.tsx` (new scenes are picked up). Each at the
    window sizes a maximized window has on Windows, at that display scale
