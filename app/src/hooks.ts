@@ -6,6 +6,7 @@ import { mediaLevel } from "./audio/clip-player";
 import { MAX_PLAYER_VOLUME } from "./bindings/Constants";
 import { heardNow, type HeardMedia } from "./media-player";
 import { thrownText } from "./messages";
+import { createStore, useStore } from "./store";
 import type {
   AppError,
   AvailableUpdate,
@@ -235,25 +236,73 @@ export function useAppVersion(): string | null {
 const UPDATE_RECHECK_MS = 5 * 60_000;
 
 /**
+ * What the Director knows of a newer version of the app: the update
+ * server's last answer (`update`: the newer version, null when there is
+ * none, undefined until it answers), whether it is being asked, and why the
+ * last check failed (null when it did not). Shared by the update banner and
+ * Settings.
+ */
+export interface UpdateCheck {
+  update: AvailableUpdate | null | undefined;
+  checking: boolean;
+  error: unknown;
+}
+
+const updateCheck = createStore<UpdateCheck>({ update: undefined, checking: false, error: null });
+
+/** The checks asked for so far, and how many of them have not finished. */
+const updateChecks = { asked: 0, running: 0 };
+
+/**
+ * Asks the backend for a newer version, `again` when the server's last
+ * answer will not do. A failure is kept for Settings to say. When checks
+ * overlap (a timed one and the quizmaster's), only the last one asked
+ * decides what is shown, and the check is shown as running until all end.
+ */
+function checkForUpdate(again: boolean): void {
+  const mine = ++updateChecks.asked;
+  updateChecks.running += 1;
+  updateCheck.set({ ...updateCheck.get(), checking: true });
+  const settle = (next: Partial<UpdateCheck>) => {
+    updateChecks.running -= 1;
+    const latest = mine === updateChecks.asked;
+    updateCheck.set({ ...updateCheck.get(), ...(latest ? next : {}), checking: updateChecks.running > 0 });
+  };
+  api.updateCheck(again).then(
+    (update) => settle({ update, error: null }),
+    (error: unknown) => settle({ error }),
+  );
+}
+
+/**
  * The newer version of the app the update server offers; null when there is
  * none or until known. Until the server answers once, it is asked again
  * every few minutes and when the computer comes online (the backend keeps
- * the first answer, `update_check`), but not while a show runs
+ * its answer, `update_check`), but not while a show runs
  * (`showRunning`): a show needs no network, and each try may wait and log.
  */
 export function useAvailableUpdate(showRunning: boolean): AvailableUpdate | null {
-  const [update, reload] = useLoadedValue<AvailableUpdate | null | undefined>(api.updateCheck, undefined);
+  const { update } = useStore(updateCheck);
   const answered = update !== undefined;
   useEffect(() => {
+    if (updateCheck.get().update === undefined) checkForUpdate(false);
+  }, []);
+  useEffect(() => {
     if (answered || showRunning) return;
+    const reload = () => checkForUpdate(false);
     const timer = setInterval(reload, UPDATE_RECHECK_MS);
     window.addEventListener("online", reload);
     return () => {
       clearInterval(timer);
       window.removeEventListener("online", reload);
     };
-  }, [answered, reload, showRunning]);
+  }, [answered, showRunning]);
   return update ?? null;
+}
+
+/** What is known of a newer version, and the quizmaster's "Check for updates", which asks the server again. */
+export function useUpdateCheck(): [UpdateCheck, () => void] {
+  return [useStore(updateCheck), useCallback(() => checkForUpdate(true), [])];
 }
 
 /** The receiver's state and set-up, loaded again whenever its state changes; null until loaded. */

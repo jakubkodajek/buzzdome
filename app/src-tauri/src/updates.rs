@@ -8,6 +8,7 @@
 use crate::error::{AppError, CmdResult};
 use crate::{app_log, lock_show, off_ui, read_show, stage_lights, Inner};
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::async_runtime::Mutex;
 use tauri::ipc::Channel;
@@ -87,20 +88,43 @@ enum Checked {
     Current,
 }
 
-/// The first answer the update server gave in this run, kept so that what
-/// is installed is what the Director was offered. A check that fails is not
-/// kept: the next one asks again, as the venue's network may come up later.
+/// The last answer the update server gave in this run, kept so that what
+/// is installed is what a check found. A check that fails is not kept: the
+/// next one asks again, as the venue's network may come up later. Whether
+/// an update is being downloaded or installed is apart from it, so that a
+/// check meanwhile is refused at once instead of waiting for the download.
 #[derive(Default)]
-pub struct Updates(Mutex<Option<Checked>>);
+pub struct Updates {
+    checked: Mutex<Option<Checked>>,
+    installing: AtomicBool,
+}
+
+/// Marks an update as being installed while it lives.
+struct Installing<'a>(&'a AtomicBool);
+
+impl Drop for Installing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
 
 /// The newer version the update server offers, if any. The server is asked
-/// until it answers once; later checks give that answer. Debug builds,
-/// which are run from the source, never update.
+/// until it answers once, and again when `again` (the quizmaster's "Check
+/// for updates"); other checks give the last answer. A check that fails
+/// keeps the last answer and says why, as the Director would otherwise show
+/// nothing at all. Debug builds, which are run from the source, never update.
 #[tauri::command]
-pub async fn update_check(app: AppHandle, updates: State<'_, Updates>) -> CmdResult<Option<AvailableUpdate>> {
-    let mut checked = updates.0.lock().await;
-    if checked.is_none() {
-        let answer = check(&app).await.inspect_err(|e| app_log::note(&format!("checking for an update failed: {e}")))?;
+pub async fn update_check(app: AppHandle, updates: State<'_, Updates>, again: bool) -> CmdResult<Option<AvailableUpdate>> {
+    if updates.installing.load(Ordering::SeqCst) {
+        return Err(AppError::UpdateInstalling);
+    }
+    let mut checked = updates.checked.lock().await;
+    if checked.is_none() || again {
+        let answer = check(&app).await.map_err(|e| {
+            let detail = error_chain(&e);
+            app_log::note(&format!("checking for an update failed: {detail}"));
+            AppError::UpdateCheckFailed { detail }
+        })?;
         *checked = Some(answer);
     }
     Ok(match checked.as_ref() {
@@ -132,10 +156,12 @@ fn available(update: &Update) -> AvailableUpdate {
 #[tauri::command]
 pub async fn update_install(app: AppHandle, updates: State<'_, Updates>, progress: Channel<UpdateProgress>) -> CmdResult<()> {
     // Held to the end, so a second install waits for this one.
-    let checked = updates.0.lock().await;
+    let checked = updates.checked.lock().await;
     let Some(Checked::Newer(update)) = checked.as_ref() else {
         return Err(AppError::NoUpdate);
     };
+    updates.installing.store(true, Ordering::SeqCst);
+    let _installing = Installing(&updates.installing);
     read_show(app.clone(), Inner::may_install_update).await??;
     let mut update = Update::clone(update);
     update.timeout = Some(DOWNLOAD_TIMEOUT);
@@ -153,8 +179,26 @@ pub async fn update_install(app: AppHandle, updates: State<'_, Updates>, progres
             || (),
         )
         .await
-        .inspect_err(|e| app_log::note(&format!("downloading version {} failed: {e}", update.version)))?;
+        .inspect_err(|e| app_log::note(&format!("downloading version {} failed: {}", update.version, error_chain(e))))?;
     off_ui(move || install(&app, &update, &bytes)).await
+}
+
+/// `error` and the errors that caused it, as "error: cause: cause". The
+/// updater's own message often leaves the cause out ("error sending request
+/// for url"), and the cause (a refused certificate, a proxy, a name that
+/// does not resolve) is what tells the quizmaster why an update failed.
+pub fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let words = cause.to_string();
+        if !text.contains(&words) {
+            text.push_str(": ");
+            text.push_str(&words);
+        }
+        source = cause.source();
+    }
+    text
 }
 
 /// Whether the download reports its progress on going from `before` to
@@ -222,6 +266,43 @@ mod tests {
     fn a_tiny_update_reports_every_byte() {
         assert!(progress_step_crossed(0, 1, Some(50)));
         assert!(progress_step_crossed(1, 2, Some(50)));
+    }
+
+    /// An error caused by `cause`, saying `words`, as the updater's errors are.
+    #[derive(Debug)]
+    struct Caused {
+        words: &'static str,
+        cause: Option<Box<Caused>>,
+    }
+
+    impl std::fmt::Display for Caused {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.words)
+        }
+    }
+
+    impl std::error::Error for Caused {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.cause.as_deref().map(|cause| cause as _)
+        }
+    }
+
+    fn caused(words: &'static str, cause: Option<Caused>) -> Caused {
+        Caused { words, cause: cause.map(Box::new) }
+    }
+
+    #[test]
+    fn an_error_says_what_caused_it() {
+        let refused = caused("invalid peer certificate: UnknownIssuer", None);
+        let error = caused("error sending request for url (https://github.com/)", Some(caused("client error (Connect)", Some(refused))));
+        assert_eq!(error_chain(&error), "error sending request for url (https://github.com/): client error (Connect): invalid peer certificate: UnknownIssuer");
+        assert_eq!(error_chain(&caused("timed out", None)), "timed out");
+    }
+
+    #[test]
+    fn a_cause_the_error_already_says_is_not_said_twice() {
+        let error = caused("Network Error: dns error", Some(caused("dns error", None)));
+        assert_eq!(error_chain(&error), "Network Error: dns error");
     }
 
     fn notes(cs: &str, en: &str) -> ReleaseNotes {

@@ -95,7 +95,7 @@ let listenerInstalled = params.get("listener") !== "missing";
 const quizChecks = params.get("problems");
 /** `recent=gone`: the recent quiz files are no longer where they were, as after they were deleted. */
 const recentGone = params.get("recent") === "gone";
-/** `available`: the update server offers a newer version; `installing`: it also downloads without end once asked. */
+/** `available`: the update server offers a newer version; `installing`: it also downloads without end once asked; `unreachable`: the server cannot be asked. */
 const update = params.get("update");
 /** `slide`: the fourth slide has no answers list, so it fails to render; `view`: the show's view has no players, so the Director's screen does. */
 const broken = params.get("broken");
@@ -1516,6 +1516,11 @@ mockIPC(
       case "receiver_devices":
         return [];
       case "update_check":
+        if (update === "unreachable")
+          return Promise.reject({
+            code: "updateCheckFailed",
+            detail: "error sending request for url (https://github.com/jakubkodajek/Buzzdome/releases/latest/download/latest.json): client error (Connect): invalid peer certificate: UnknownIssuer",
+          });
         return update ? { version: "0.2.0", notes: { cs: "Opravuje stupně vítězů pro sdílená místa.\nRežie nabízí novější verze.", en: "Fixes the podium for shared places.\nThe Director offers newer versions." }, aiApps: true } : null;
       case "update_install":
         called.push({ cmd });
