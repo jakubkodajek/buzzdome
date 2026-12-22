@@ -3680,8 +3680,10 @@
   margin: 0;
 }
 
+/* Under the slider's knob: from the knob's middle at the start to its middle at the end. */
 .trim-bands {
   height: 12px;
+  margin: 0 8px;
   background-color: var(--line);
   background-image: var(--other-band), var(--edited-band);
   background-repeat: no-repeat;

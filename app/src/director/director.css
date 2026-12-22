@@ -134,6 +134,7 @@
   display: inline-grid;
   place-items: center;
   min-width: 30px;
+  min-height: 30px;
   padding: 0 8px;
   align-self: stretch;
 }
@@ -2418,6 +2419,11 @@
 
 .lights-channels {
   gap: 6px;
+}
+
+/* A brightness slider long enough for fine steps, beside its box. */
+.lights .number-box.with-slider input.slider {
+  flex: 0 0 180px;
 }
 
 .lights-channel {
