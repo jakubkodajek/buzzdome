@@ -546,7 +546,7 @@
    size and toggles and the colour line under them, in the group's width. */
 .ribbon-font.leveled {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
+  grid-template-columns: 124px minmax(0, 1fr);
   column-gap: 4px;
   row-gap: 1px;
   align-content: start;

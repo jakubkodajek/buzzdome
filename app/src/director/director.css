@@ -283,6 +283,30 @@
   }
 }
 
+/* The smallest window: tighter still, so that a question with sound,
+   reading and video shows those three commands whole. */
+@media (max-height: 660px) {
+  .command-list,
+  .command-footer {
+    gap: 0;
+  }
+
+  .director .command {
+    min-height: 34px;
+    padding-block: 1px;
+  }
+
+  .director .command .command-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .director .command .command-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+
 /* The slide's media (sound, reading, video) side by side, each icon over
    its label: one row instead of three, so that on a 1366x768 laptop the
    list still shows them and Show ranking without scrolling (owner's
@@ -859,7 +883,8 @@
 .status-bar > .status-phase {
   flex: 1 1 0;
   max-width: max-content;
-  min-width: 3em;
+  /* The longest plain phase stays whole. */
+  min-width: 5em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2613,11 +2638,6 @@
   vertical-align: middle;
 }
 
-/* Row headers: they scroll with their row. */
-.remote-keys th {
-  position: static;
-}
-
 .remote-keys tr.selected th {
   background: var(--accent-soft);
 }
@@ -2660,7 +2680,7 @@
     font-size: 18px;
   }
 
-  .results-body .grid th {
+  .results-body .grid thead th {
     position: static;
   }
 
