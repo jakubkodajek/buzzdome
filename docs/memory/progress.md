@@ -588,3 +588,9 @@ Template:
 - Next: watch `windows-tests` in CI, as the lockfile moved some
   Windows-only dependencies.
 - Blockers / open questions: none.
+
+## 2026-12-22 - layout-in-webkit
+- Done: two faults the owner photographed on macOS in 1.12.0 (a light look's brightness slider over "Effect"; the row headers of the buzzer colour table stacked while scrolling) and more found by going through screenshots of every tab, editor page and projector scene in WebKitGTK, light and dark, Czech and English: columns pushed out of a narrow window (Questions, Results), names cut in Teams, number headers not over their numbers, buttons under the scroll bar in the show check, an empty line in the Settings boxes, a light's + and - on two lines, editor text boxes at half width, ribbon selects over the row below. The layout check gained `--engine webkit`, scrolled states and the reports overlap, stuck, cut, squashed and sideways.
+- State: branch `claude/project-thread-xqu90c`; no Rust change, version unchanged.
+- Next: look at the two photographed places on a Mac after the release.
+- Blockers / open questions: a Mac's own WKWebView cannot run in CI or the cloud; its selects and number boxes are drawn differently from WebKitGTK's.
