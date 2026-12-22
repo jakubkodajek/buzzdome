@@ -2504,13 +2504,15 @@ Developer ID; until then builds are unsigned (macOS ad-hoc), see PL-5.
 Releases the installed apps update to are built from a `v*` tag of main
 and published as GitHub releases of this repository by
 `.github/workflows/release.yml`, merging
-`tauri.release.conf.json` so the bundler signs the updater files with the
-release key.
+`tauri.release.conf.json` so the bundler writes the updater files, which a
+separate job signs with the release key.
 Its prepare job refuses a tag unless `check`, `windows-tests`,
 `e2e / linux` and `e2e / windows` passed on its commit; a flaky E2E run
 is re-run before tagging, and installers still do not wait for E2E.
-Its build job waits for Jakub's approval (the `release` environment's
-required reviewer), since the workflow file comes from the tagged commit. It runs no action from another repository, and publishes only
+Its sign job, the only one with the key, compiles nothing, runs no action
+and waits for Jakub's approval (the `release` environment's required
+reviewer), since the workflow file comes from the tagged commit. The
+workflow publishes only
 updates that verify against the public key in the built commit for the
 version that commit declares, which the tag must name. The app's updater (`tauri-plugin-updater`, `updates.rs`) is
 asked from the Director, which offers a newer version only while no show

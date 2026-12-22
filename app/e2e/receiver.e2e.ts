@@ -206,7 +206,9 @@ describe("a simulated buzzer receiver", () => {
   });
 
   test("pulled out mid-show and plugged in again, it gets its colours back and plays on", async () => {
-    const shown = new Map(fake.lights);
+    // The lights reach the receiver a moment after the view: these are the revealed question's, buzzer 3 having won it.
+    const revealed = () => fake.lights.get(3) === "correct" && [7, 12].every((buzzer) => fake.lights.get(buzzer) === "locked");
+    await waitFor("the result's colours", async () => revealed());
     await fake.plug(false);
     await waitFor("the receiver gone", async () => !(await connected()), 15_000);
     const players = (await app.view())!.players.length;
@@ -216,7 +218,7 @@ describe("a simulated buzzer receiver", () => {
     await fake.plug(true);
     await waitFor("the receiver back", connected, 15_000);
     // The receiver forgot its colours: the app sets them again.
-    await waitFor("the colours back", async () => [3, 7, 12].every((buzzer) => fake.lights.get(buzzer) === shown.get(buzzer)), 15_000);
+    await waitFor("the colours back", async () => revealed(), 15_000);
     expect((await app.view())!.players.length).toBe(players);
     await app.step("next");
     await app.waitView("the show going on", (v) => v.slideIndex > 7);
