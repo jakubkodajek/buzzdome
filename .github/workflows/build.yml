@@ -213,3 +213,65 @@ jobs:
           name: buzzdome-${{ matrix.name }}
           path: ${{ matrix.artifacts }}
           if-no-files-found: error
+
+  # Tries what release.yml's jobs "sign" and "publish" do between the build
+  # and the release, on the same runner, with a throwaway key: those jobs run
+  # only for a v* tag. Keep the steps in step with them.
+  signing:
+    needs: installers
+    name: signing rehearsal
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # downloads the installers of this run
+    env:
+      GH_REPO: ${{ github.repository }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the code
+        run: |
+          git init -q source
+          git -C source fetch -q --depth 1 "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          git -C source checkout -q --detach FETCH_HEAD
+
+      - name: Install the Tauri CLI
+        working-directory: source/app
+        run: npm ci --ignore-scripts --engine-strict
+
+      - name: Fetch the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name buzzdome-windows --dir upload/windows
+          gh run download "$GITHUB_RUN_ID" --name buzzdome-macos --dir upload/macos
+
+      - name: Install minisign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+
+      - name: Sign the installers and check the signatures
+        run: |
+          tauri=source/app/node_modules/@tauri-apps/cli/tauri.js
+          node "$tauri" signer generate --ci --write-keys "$RUNNER_TEMP/throwaway.key" > /dev/null
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/throwaway.key")
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+          base64 -d "$RUNNER_TEMP/throwaway.key.pub" > app.pub
+          version=$(jq -r .version source/app/src-tauri/tauri.conf.json)
+          mapfile -t files < <(find upload -name '*-setup.exe' -o -name '*.dmg')
+          if [ ${#files[@]} != 2 ]; then
+            echo "::error::Expected a Windows and a macOS installer, found: ${files[*]}"
+            exit 1
+          fi
+          tab=$'\t'
+          for file in "${files[@]}"; do
+            node "$tauri" signer sign --app-version "$version" "$file"
+            base64 -d "$file.sig" > "$file.minisig"
+            comment=$(minisign -V -p app.pub -x "$file.minisig" -m "$file" | sed -n 's/^Trusted comment: //p')
+            case "$tab$comment$tab" in
+              *"${tab}version:$version$tab"*) echo "$file: signed for $version." ;;
+              *) echo "::error::$file is not signed for version $version: $comment"; exit 1 ;;
+            esac
+          done
