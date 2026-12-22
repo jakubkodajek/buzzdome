@@ -59,7 +59,7 @@ input.slider::-webkit-slider-thumb {
   border: 1px solid var(--slider-knob-line, #8a8a8a);
   border-radius: 50%;
   background: var(--slider-knob, #fff);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 3px var(--slider-knob-shadow, rgba(0, 0, 0, 0.35));
   -webkit-appearance: none;
 }
 

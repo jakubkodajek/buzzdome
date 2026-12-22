@@ -433,6 +433,7 @@
   --slider-lit: #8cc4ff;
   --slider-unlit: #5c5c5c;
   --slider-knob-line: transparent;
+  --slider-knob-shadow: rgba(0, 0, 0, 0.5);
   width: 100%;
   height: 32px;
 }

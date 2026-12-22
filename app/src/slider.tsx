@@ -8,22 +8,33 @@ import type { CSSProperties, InputHTMLAttributes } from "react";
  * the lit part (`--level`, 0 to 1) ends at the knob's middle, on every OS.
  */
 export function Slider(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "min" | "max"> & { value: number; min: number; max: number }) {
-  const { value, min, max, className, style, ...rest } = props;
+  const { value, min, max, step, className, style, ...rest } = props;
   return (
     <input
       {...rest}
       type="range"
       min={min}
       max={max}
+      step={step}
       value={value}
       className={className ? `slider ${className}` : "slider"}
-      style={{ ...style, "--level": sliderLevel(value, min, max) } as CSSProperties}
+      style={{ ...style, "--level": sliderLevel(value, min, max, step === "any" ? undefined : Number(step ?? 1)) } as CSSProperties}
     />
   );
 }
 
-/** How far along [min, max] `value` stands, from 0 to 1 (0 for an empty range). */
-export function sliderLevel(value: number, min: number, max: number): number {
+/**
+ * How far along [min, max] the knob stands for `value`, from 0 to 1 (0 for
+ * an empty range). With a `step`, at the step the browser draws the knob on:
+ * the nearest one, and no further than the last step within `max` (a video
+ * of 1,050 ms with 100 ms steps ends its knob at 1,000).
+ */
+export function sliderLevel(value: number, min: number, max: number, step?: number): number {
   if (!(max > min)) return 0;
-  return Math.min(1, Math.max(0, (value - min) / (max - min)));
+  let shown = Math.min(max, Math.max(min, value));
+  if (step !== undefined && step > 0) {
+    const last = min + Math.floor((max - min) / step) * step;
+    shown = Math.min(last, min + Math.round((shown - min) / step) * step);
+  }
+  return (shown - min) / (max - min);
 }
