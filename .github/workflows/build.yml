@@ -145,7 +145,7 @@ jobs:
             os: macos-latest
             # One build for Apple silicon and Intel Macs.
             target: universal-apple-darwin
-            bundles: dmg
+            bundles: app,dmg
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifacts: target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: linux

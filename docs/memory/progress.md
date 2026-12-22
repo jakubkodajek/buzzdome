@@ -588,3 +588,17 @@ Template:
 - Next: watch `windows-tests` in CI, as the lockfile moved some
   Windows-only dependencies.
 - Blockers / open questions: none.
+
+## 2026-12-22 - release-signing-job
+- Done: `release.yml` signs the updates in a job of its own (`sign`), the
+  only one with the release key; the build jobs bundle with a throwaway key
+  and have no secret. `build.yml` bundles the same way, so a manual Build
+  tries it. A streamed model reply that unpacks past the limit fails instead
+  of ending as if whole (BF602). The receiver E2E test waits for the
+  result's colours before the receiver is pulled out: it could note them too
+  early (e2e/windows failed once on 3579252).
+- State: the signing step was tried locally with a throwaway key; the whole
+  Release workflow runs first at the next tag.
+- Next: a manual Build of this branch before the merge; at the next release
+  Jakub approves after the installers are built, not before.
+- Blockers / open questions: none.
