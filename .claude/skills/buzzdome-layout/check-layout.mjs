@@ -10,6 +10,14 @@
 //   bar          a pinned bar is not at its edge or not fully on screen
 //   covered      a visible control is drawn under something else
 //   off-screen   a control lies outside the window with no way to scroll to it
+//   overlap      two controls or texts are drawn over each other, or two
+//                headers that stay put while their box scrolls
+//   stuck        a header that stays put leaves a gap above it, where the
+//                rows it should cover show
+//   cut          a control's text does not fit in it, or a text is cut off
+//                without an ellipsis
+//   squashed     a control is too low for its text
+//   sideways     a box scrolls sideways: its content does not fit the window
 //   stage        (projector scenes) a text reaches past the 1920x1080 stage,
 //                is cut off by a box it lies in, or spills out of its own box
 //                (an answer's text out of its tile, the seconds out of the clock);
@@ -20,25 +28,31 @@
 //                or footer; beside a stage of another shape, the slide's
 //                background around a screen drawn over it (the leaderboard)
 //
+// Each is looked for where the screen opens and, in every box that scrolls,
+// a box's height further down, to its end.
+//
 // Usage (from the repo root, with `cd app && npm run dev` running):
-//   node .claude/skills/buzzdome-layout/check-layout.mjs [--url http://localhost:5173] [--only director|editor|host] [--lang cs|en] [--size WxH] [--shots <dir>]
+//   node .claude/skills/buzzdome-layout/check-layout.mjs [--url http://localhost:5173] [--only director|editor|host] [--lang cs|en] [--size WxH] [--shots <dir>] [--engine chromium|webkit]
 // The Director and the editor are checked in Czech and English (texts differ in length),
 // the projector in Czech (its texts are the quiz's).
+// Chromium is the engine of the Windows app; WebKit (Linux only, `webkit-page.mjs`)
+// is that of the macOS app, which lays some things out differently: run both.
 // Exits 1 when it finds a problem.
 
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { launchWebKit } from "./webkit-page.mjs";
 
 const require = createRequire(import.meta.url);
-const { chromium } = await (async () => {
+async function launchChromium() {
   try {
-    return require("playwright");
+    return require("playwright").chromium.launch();
   } catch {
-    return import("playwright");
+    return (await import("playwright")).chromium.launch();
   }
-})();
+}
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -48,6 +62,8 @@ const option = (name, fallback) => {
 const base = option("url", "http://localhost:5173");
 const only = option("only", null);
 const shots = option("shots", null);
+const engine = option("engine", "chromium");
+if (!["chromium", "webkit"].includes(engine)) throw new Error(`--engine ${engine}: chromium or webkit`);
 const LANGS = option("lang", null) ? [option("lang")] : ["cs", "en"];
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -155,6 +171,18 @@ function inspect(bars) {
     const details = el.closest("details:not([open])");
     return details !== null && !el.closest("summary");
   };
+  // Boxes that show a part of their content on purpose: a gallery its arrows
+  // page through, the ribbon of a narrow window, and the example sheet.
+  const PAGED = ".theme-gallery";
+  const SCROLLS_SIDEWAYS = ".ribbon-body, .sheet-example";
+  /** Whether `el` is a part of `header`'s own table, in a box scrolled down, and `header` stays put over it. */
+  const scrolledUnder = (el, header) => {
+    if (!header || getComputedStyle(header).position !== "sticky" || header.closest("tr").contains(el) || !header.closest("table").contains(el)) return false;
+    for (let a = header.parentElement; a; a = a.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(a).overflowY)) return a.scrollTop > 0;
+    }
+    return false;
+  };
   const controls = document.querySelectorAll("button, input, select, textarea, a[href], [role=tab]");
   for (const el of controls) {
     const style = getComputedStyle(el);
@@ -163,7 +191,7 @@ function inspect(bars) {
     if (r.width < 2 || r.height < 2) continue;
     const box = shown(el);
     if (box.right - box.left < 2 || box.bottom - box.top < 2) {
-      if (!scrollable(el) && (r.bottom > vh || r.right > vw)) found.push(`off-screen: ${name(el)} at ${Math.round(r.left)},${Math.round(r.top)}`);
+      if (!scrollable(el) && !el.closest(PAGED) && (r.bottom > vh || r.right > vw)) found.push(`off-screen: ${name(el)} at ${Math.round(r.left)},${Math.round(r.top)}`);
       continue;
     }
     const x = Math.min(Math.max((box.left + box.right) / 2, 0), vw - 1);
@@ -171,13 +199,116 @@ function inspect(bars) {
     if (x < box.left || y < box.top) continue;
     const hit = document.elementFromPoint(x, y);
     if (!hit || el.contains(hit) || hit.contains(el)) continue;
+    // A row that has scrolled under its table's header.
+    if (scrolledUnder(el, hit.closest("th"))) continue;
     // A label or wrapper drawn around the control is the control's own.
     if (hit.closest("label") && hit.closest("label").contains(el)) continue;
     // Toasts and popups float over the window on purpose.
     if (hit.closest(".toasts, .toast, .popup, .menu, .dialog, [role=dialog], [role=menu], .context-menu")) continue;
     found.push(`covered: ${name(el)} lies under ${name(hit)} at ${Math.round(x)},${Math.round(y)}`);
   }
+  // Everything the user reads or uses, with what is drawn of it: each control
+  // and each element's own text. A slide (`.stage`) is a picture here.
+  const parts = [];
+  const visible = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[hidden], .stage, svg") && !hiddenInDetails(el);
+  const add = (el, r, kind) => {
+    let box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    for (let a = kind === "text" ? el : el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const style = getComputedStyle(a);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const ar = a.getBoundingClientRect();
+      box = { left: Math.max(box.left, ar.left), top: Math.max(box.top, ar.top), right: Math.min(box.right, ar.right), bottom: Math.min(box.bottom, ar.bottom) };
+    }
+    if (box.right - box.left > 3 && box.bottom - box.top > 3) parts.push({ el, kind, box });
+  };
+  /** The nearest part around `el` (or itself) placed over the page's flow: a popup, a sticky header. */
+  const layer = (el) => {
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      if (["sticky", "absolute", "fixed"].includes(getComputedStyle(a).position)) return a;
+    }
+    return null;
+  };
+  const CONTROLS = "button, input, select, textarea, a[href], [role=tab]";
+  for (const el of document.querySelectorAll("body *")) {
+    if (!visible(el)) continue;
+    const style = getComputedStyle(el);
+    const control = el.matches(CONTROLS);
+    if (control) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      add(el, r, "control");
+      const line = parseFloat(style.fontSize);
+      if (!el.matches("[type=checkbox], [type=radio], [type=range], [type=color], [role=switch]") && r.height < line + 2) found.push(`squashed: ${name(el)} is ${Math.round(r.height)} px high`);
+      if (style.textOverflow !== "ellipsis" && el.scrollWidth > el.clientWidth + 1 && style.overflowX !== "visible" && !el.matches("input:not([type=number]), textarea")) {
+        found.push(`cut: ${name(el)} needs ${el.scrollWidth} px and has ${el.clientWidth}`);
+      }
+    }
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+    if (own.length === 0 || el.closest("select, textarea")) continue;
+    const paged = el.closest(PAGED) !== null;
+    for (const node of own) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      add(el, r, "text");
+      // Cut at the side by a box that neither scrolls nor ends it with an ellipsis.
+      for (let a = paged ? null : el; a && a !== document.body; a = a.parentElement) {
+        const as = getComputedStyle(a);
+        if (as.overflowX === "visible") continue;
+        if (r.right > a.getBoundingClientRect().right + 1 && !/(auto|scroll)/.test(as.overflowX) && as.textOverflow !== "ellipsis" && as.webkitLineClamp === "none") {
+          found.push(`cut: ${name(el)} is cut off by ${name(a).split(" ")[0]}`);
+        }
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const [a, b] = [parts[i], parts[j]];
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const w = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+      const h = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+      if (w <= 3 || h <= 3) continue;
+      // What floats over the page covers it on purpose; what shares a layer, or two sticky headers, must not.
+      const [la, lb] = [layer(a.el), layer(b.el)];
+      if (la !== lb && !(la && lb && getComputedStyle(la).position === "sticky" && getComputedStyle(lb).position === "sticky")) continue;
+      found.push(`overlap: ${name(a.el)} and ${name(b.el)} by ${Math.round(w)}x${Math.round(h)} px`);
+    }
+  }
+  for (const el of document.querySelectorAll("body *")) {
+    const style = getComputedStyle(el);
+    if (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && visible(el) && !el.matches(`input, textarea, ${SCROLLS_SIDEWAYS}`)) {
+      found.push(`sideways: ${name(el).split(" ")[0]} is ${el.clientWidth} px wide and its content ${el.scrollWidth}`);
+    }
+    if (style.position !== "sticky" || !visible(el)) continue;
+    let box = el.parentElement;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!box || box.scrollTop === 0) continue;
+    const gap = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop;
+    const above = document.elementFromPoint(el.getBoundingClientRect().left + 4, el.getBoundingClientRect().top - 2);
+    if (gap > 2 && gap <= parseFloat(getComputedStyle(box).paddingTop) + 1 && above && el.closest("table")?.contains(above)) {
+      found.push(`stuck: ${name(el)} stays ${Math.round(gap)} px under the top of ${name(box).split(" ")[0]}, with rows showing above it`);
+    }
+  }
   return [...new Set(found)];
+}
+
+/** Runs in the page: marks the boxes that scroll down, and gives their number. */
+function scrollBoxes() {
+  window.layoutBoxes = [...document.querySelectorAll("body *")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.clientHeight > 80 && el.scrollHeight > el.clientHeight + 4 && !el.matches("textarea"));
+  return window.layoutBoxes.length;
+}
+
+/** Runs in the page: scrolls a marked box to its `step`-th screen; at the end, puts it back and gives false. */
+function scrollBox([index, step]) {
+  const box = window.layoutBoxes[index];
+  const screen = Math.max(40, box.clientHeight - 60);
+  if (!box.isConnected || (step - 1) * screen >= box.scrollHeight - box.clientHeight) {
+    box.scrollTop = 0;
+    return false;
+  }
+  box.scrollTop = step * screen;
+  return true;
 }
 
 /**
@@ -291,7 +422,37 @@ function inspectStage() {
   return [...new Set(found)];
 }
 
-const browser = await chromium.launch();
+const browser = await (engine === "webkit" ? launchWebKit() : launchChromium());
+
+/** Waits until `selector` is in the page. */
+async function waitFor(page, selector) {
+  for (let waited = 0; !(await page.evaluate((s) => document.querySelector(s) !== null, selector)); waited += 100) {
+    if (waited >= 15000) throw new Error(`${selector} did not appear`);
+    await page.waitForTimeout(100);
+  }
+}
+
+/** Clicks the first `selector` whose text has one of `texts` in it (any, without `texts`). */
+async function click(page, selector, texts = [""]) {
+  await waitFor(page, selector);
+  const clicked = await page.evaluate(
+    ([s, words]) => {
+      const el = [...document.querySelectorAll(s)].find((e) => words.some((w) => e.textContent.includes(w)));
+      el?.click();
+      return el !== undefined;
+    },
+    [selector, texts],
+  );
+  if (!clicked) throw new Error(`no ${selector} says ${texts.join(" or ")}`);
+}
+
+/** Opens the quiz editor from the Director's start; it first asks what to work on: the preview's quiz, left open. */
+async function openEditor(page) {
+  await click(page, ".command-panel .command", ["Editor kvízů", "Quiz editor"]);
+  await click(page, ".quiz-start-dialog .continue");
+  await waitFor(page, ".ribbon-tabs");
+}
+
 async function check(label, url, size, lang, steps = async () => {}, stage = false) {
   label = `${label} ${lang}`;
   const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.scale });
@@ -300,25 +461,36 @@ async function check(label, url, size, lang, steps = async () => {}, stage = fal
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${base}${url}`);
-  await page.waitForSelector("#root > *", { timeout: 15000 });
+  await waitFor(page, "#root > *");
   await page.waitForTimeout(400);
   await steps(page);
   const visit = async (what) => {
     await page.waitForTimeout(250);
     const where = `${label} ${what} @${size.width}x${size.height}${size.scale === 1 ? "" : `x${size.scale}`}`;
-    for (const p of await page.evaluate(inspect, BARS)) problems.push(`${where}: ${p}`);
-    if (stage) for (const p of await page.evaluate(inspectStage)) problems.push(`${where}: ${p}`);
-    if (shots) await page.screenshot({ path: join(shots, `${where.replace(/[^\w@.-]+/g, "_")}.png`) });
+    const look = async (scrolled) => {
+      for (const p of await page.evaluate(inspect, BARS)) problems.push(`${where}${scrolled}: ${p}`);
+      if (shots) await page.screenshot({ path: join(shots, `${(where + scrolled).replace(/[^\p{L}\d@.-]+/gu, "_")}.png`) });
+    };
+    await look("");
+    if (stage) {
+      for (const p of await page.evaluate(inspectStage)) problems.push(`${where}: ${p}`);
+      return;
+    }
+    const boxes = await page.evaluate(scrollBoxes);
+    for (let box = 0; box < boxes; box++) {
+      for (let step = 1; await page.evaluate(scrollBox, [box, step]); step++) {
+        await page.waitForTimeout(80);
+        await look(` box ${box + 1} scrolled ${step}x`);
+      }
+    }
   };
   return { page, visit, errors, close: () => page.close() };
 }
 
 async function eachTab(page, selector, visit) {
-  const count = await page.locator(selector).count();
-  for (let i = 0; i < count; i++) {
-    const tab = page.locator(selector).nth(i);
-    const label = ((await tab.textContent()) || (await tab.getAttribute("title")) || `#${i}`).trim();
-    await tab.click();
+  const labels = await page.evaluate((s) => [...document.querySelectorAll(s)].map((tab, i) => (tab.textContent || tab.title || `#${i}`).trim()), selector);
+  for (const [i, label] of labels.entries()) {
+    await page.evaluate(([s, n]) => document.querySelectorAll(s)[n].click(), [selector, i]);
     await visit(`tab "${label}"`);
   }
 }
@@ -326,7 +498,7 @@ async function eachTab(page, selector, visit) {
 for (const size of SIZES) {
   for (const lang of LANGS) {
     if (!only || only === "director") {
-      for (const scene of ["none", "lobby", "running", "longCrowdRunning", "longCrowdQueue"]) {
+      for (const scene of ["none", "lobby", "running", "crowded", "longCrowdRunning", "longCrowdQueue"]) {
         for (const dark of [false, true]) {
           const { page, visit, errors, close } = await check(`director scene=${scene}${dark ? " dark" : ""}`, `/preview.html?window=director&scene=${scene}`, size, lang);
           if (dark) await page.evaluate(() => document.querySelector(".director")?.classList.add("dark"));
@@ -337,25 +509,16 @@ for (const size of SIZES) {
       }
     }
     if (!only || only === "editor") {
-      const { page, visit, errors, close } = await check("editor", "/preview.html?window=director&scene=none", size, lang, async (p) => {
-        await p.locator(".command-panel .command", { hasText: /Editor kvízů|Quiz editor/ }).click();
-        // The editor first asks what to work on: the preview's quiz, left open.
-        await p.locator(".quiz-start-dialog .continue").click();
-        await p.waitForSelector(".ribbon-tabs", { timeout: 10000 });
-      });
+      const { page, visit, errors, close } = await check("editor", "/preview.html?window=director&scene=none", size, lang, openEditor);
       await eachTab(page, ".ribbon-tabs [role=tab]", visit);
       await eachTab(page, ".props-pages [role=tab]", visit);
       // File: each page of the backstage (quiz settings, AI assistants, ...).
-      await page.locator(".ribbon-tab.file").click();
+      await click(page, ".ribbon-tab.file");
       await eachTab(page, ".backstage-menu [data-page]", (what) => visit(`file ${what}`));
       for (const e of errors) problems.push(`editor: page error: ${e}`);
       await close();
       // A quiz file deep in a synced folder: its long path must leave the status bar one line.
-      const long = await check("editor path=long", "/preview.html?window=director&scene=none&path=long&draft=unsaved", size, lang, async (p) => {
-        await p.locator(".command-panel .command", { hasText: /Editor kvízů|Quiz editor/ }).click();
-        await p.locator(".quiz-start-dialog .continue").click();
-        await p.waitForSelector(".ribbon-tabs", { timeout: 10000 });
-      });
+      const long = await check("editor path=long", "/preview.html?window=director&scene=none&path=long&draft=unsaved", size, lang, openEditor);
       await long.visit("status bar");
       for (const e of long.errors) problems.push(`editor path=long: page error: ${e}`);
       await long.close();

@@ -283,6 +283,30 @@
   }
 }
 
+/* The smallest window: tighter still, so that a question with sound,
+   reading and video shows those three commands whole. */
+@media (max-height: 660px) {
+  .command-list,
+  .command-footer {
+    gap: 0;
+  }
+
+  .director .command {
+    min-height: 34px;
+    padding-block: 1px;
+  }
+
+  .director .command .command-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .director .command .command-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+
 /* The slide's media (sound, reading, video) side by side, each icon over
    its label: one row instead of three, so that on a 1366x768 laptop the
    list still shows them and Show ranking without scrolling (owner's
@@ -307,6 +331,18 @@
   font-size: 12px;
   line-height: 1.15;
   overflow-wrap: break-word;
+}
+
+/* Alone in its row, it is drawn as the commands above and below it. */
+.director .command-row > .command.compact:only-child {
+  flex-direction: row;
+  gap: 10px;
+  padding: 2px 12px;
+  text-align: left;
+}
+
+.director .command-row > .command.compact:only-child .command-label {
+  font-size: inherit;
 }
 
 /* The show's sound at the foot of the command panel: the reading switches
@@ -732,7 +768,8 @@
 .launch-check ul {
   max-height: 25vh;
   margin: 0;
-  padding: 0;
+  /* Room for a scroll bar that lies over the content (macOS), clear of the buttons. */
+  padding: 0 14px 0 0;
   overflow-y: auto;
   list-style: none;
 }
@@ -846,7 +883,8 @@
 .status-bar > .status-phase {
   flex: 1 1 0;
   max-width: max-content;
-  min-width: 3em;
+  /* The longest plain phase stays whole. */
+  min-width: 5em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -943,9 +981,6 @@
 }
 
 .grid th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   padding: 4px 8px;
   text-align: left;
   font-weight: 400;
@@ -953,6 +988,15 @@
   background: var(--head);
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--head-line);
+}
+
+/* The column names stay on top while a box of tables scrolls. A table among
+   a tab's other settings (Receiver) scrolls with them, and a row's name
+   always stays with its row. */
+:is(.table-wrap, .results-body) .grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .grid td {
@@ -1008,6 +1052,11 @@
   color: var(--text);
 }
 
+/* The teams' names get the room the other columns leave. */
+.teams-tab .name-column {
+  width: 45%;
+}
+
 .grid tr.current .cell-input {
   color: #fff;
 }
@@ -1028,6 +1077,21 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* In a narrow window the table needs the larger share, or its last column falls outside. */
+@media (max-width: 1250px) {
+  .split.horizontal {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .split.horizontal .slide-grid td {
+    white-space: normal;
+  }
+
+  .split.horizontal .slide-grid td.ellipsis {
+    white-space: nowrap;
+  }
 }
 
 .split.vertical {
@@ -1117,6 +1181,13 @@
   background: #6a6a6a;
 }
 
+/* Its toolbar takes two lines in a narrow window, where the separator would end the first. */
+@media (max-width: 1250px) {
+  .teams-tab .toolbar-separator {
+    display: none;
+  }
+}
+
 /* The Questions tab's toolbar keeps one line: what comes next gives way. */
 .questions-tab .toolbar {
   flex-wrap: nowrap;
@@ -1139,6 +1210,11 @@
   min-height: 0;
   overflow: auto;
   background: var(--backdrop);
+}
+
+/* Its parts keep their height and the box scrolls: squeezed, one would run over the next. */
+.preview > * {
+  flex: none;
 }
 
 /* Over the preview of a slide that is not the one on the projector. */
@@ -1348,9 +1424,9 @@
   }
 }
 
+/* Not a flex column: WebKit counts a fieldset's legend twice there and leaves an empty line under it. */
 .settings-column {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 14px;
   min-width: 0;
 }
@@ -1964,6 +2040,11 @@
   display: none;
 }
 
+/* A long team name takes a second line before the table outgrows the window. */
+.results-body .grid td:not(.num) {
+  white-space: normal;
+}
+
 .results-body h2 {
   margin: 16px 0 8px;
   font-size: 14px;
@@ -2427,9 +2508,16 @@
   gap: 6px;
 }
 
-/* A brightness slider long enough for fine steps, beside its box. */
+/* A brightness slider long enough for fine steps, beside its box. As a
+   width, not a flex basis: WebKit (macOS) leaves a basis out of the size of
+   the field around it, and the field after it then lies over the box. */
+.lights .number-box.with-slider {
+  width: auto;
+}
+
 .lights .number-box.with-slider input.slider {
-  flex: 0 0 180px;
+  flex: none;
+  width: 180px;
 }
 
 .lights-channel {
@@ -2530,6 +2618,10 @@
   max-width: 640px;
 }
 
+.buzzer-colours thead th {
+  white-space: nowrap;
+}
+
 .buzzer-colours th small {
   display: block;
   font-weight: normal;
@@ -2549,11 +2641,6 @@
   width: 22px;
   height: 18px;
   vertical-align: middle;
-}
-
-/* Row headers: they scroll with their row. */
-.remote-keys th {
-  position: static;
 }
 
 .remote-keys tr.selected th {
@@ -2598,7 +2685,7 @@
     font-size: 18px;
   }
 
-  .results-body .grid th {
+  .results-body .grid thead th {
     position: static;
   }
 

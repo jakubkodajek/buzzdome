@@ -5,6 +5,7 @@ happens twice or a review finding would have been prevented by a rule.
 Loaded into every Claude session: keep it short. Newest first.
 Format: `- YYYY-MM-DD: <rule> (why: <one line>)`
 
+- 2026-12-22: Look at screenshots of every screen a UI change touches, in WebKit too, small, large and scrolled (why: a slider over its neighbour and stacked row headers shipped in 1.12.0 with the Chromium layout check green).
 - 2026-12-19: Check in a shared E2E module (machine.ts via setup.ts) whether the tests may run on this machine, not only in App.launch (why: a test that writes app data before launching bypassed the Windows guard).
 - 2026-11-10: Quote a `docs/features.csv` cell that contains a comma (why: BF184, BF188).
 - 2026-11-07: Show the `make check` (or `buzzdome-verify`) output before calling a task done (why: agents tend to declare success early).

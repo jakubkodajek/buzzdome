@@ -534,12 +534,19 @@
   max-width: 140px;
 }
 
+/* One height in every engine: WebKit draws a select taller than its line, over the row under it. */
+.studio .ribbon-field select,
+.studio .ribbon-font select {
+  height: 24px;
+  padding-block: 0;
+}
+
 /* HOME's font group (Ribbon.tsx FontFields): the font box over two lines, colour and alignment on the third. */
 /* With the text's level (Ribbon.tsx FontFields): the level and the font share the first line, the font's
    size and toggles and the colour line under them, in the group's width. */
 .ribbon-font.leveled {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
+  grid-template-columns: 124px minmax(0, 1fr);
   column-gap: 4px;
   row-gap: 1px;
   align-content: start;
@@ -3066,7 +3073,6 @@
 .setting-switch .backstage-hint {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 13px;
 }
 
 /* A quiz's voice with the button that tries it, as a sound with its play button. */
@@ -3120,6 +3126,7 @@
 /* A text the voice reads, with the way to the quiz's pronunciation list under it. */
 .with-pronunciations {
   display: flex;
+  width: 100%;
   flex-direction: column;
   align-items: stretch;
   min-width: 0;
