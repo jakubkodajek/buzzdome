@@ -12,6 +12,7 @@ import { settingsLostNotice } from "../messages";
 import { NoticeBox } from "../notice";
 import { padsWithFile, progressOf, searchFiles, stepSelection } from "../media-player";
 import { readPreference, writePreference } from "../preferences";
+import { Slider } from "../slider";
 import type { GameView, LibraryFile, MediaKind } from "../types";
 import { carriesFiles, KindIcon, LIBRARY_FILE_TYPE, useTicking } from "./media-parts";
 import { SoundBoardGrid } from "./SoundBoardGrid";
@@ -323,8 +324,7 @@ function PlayerVolume() {
   return (
     <label className="media-volume" title={t("playerVolumeHint")}>
       <SoundIcon />
-      <input
-        type="range"
+      <Slider
         min={0}
         max={MAX_PLAYER_VOLUME}
         value={volume}

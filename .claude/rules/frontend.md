@@ -34,7 +34,9 @@ preview); these are the conventions it rests on.
   `quiz.ts` (slide titles, question numbers), `keyboard.ts` (shortcuts, key
   hints), `messages.ts` (backend codes in words), `store.ts` (a value several
   components share outside React state), `theme/color.ts` (reading, writing
-  and converting the quiz file's colours).
+  and converting the quiz file's colours). Every slider is a `Slider`
+  (`slider.tsx`), drawn by the app in `styles.css`, never a bare range
+  input: the system's macOS slider stops its knob short of the end.
 - Slides are drawn only by `host/SlideScreen.tsx` in a `host/Stage.tsx`
   (projector, editor canvas, thumbnails via `host/SlideThumbnail.tsx`).
   Their look comes from the quiz's theme (a `Theme` that Rust resolves,

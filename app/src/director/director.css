@@ -70,6 +70,7 @@
     --muted: #9a9a9a;
     --accent: #2b78c5;
     --accent-soft: #23395a;
+    --slider-unlit: #5c5c5c;
     --panel: #161616;
     --panel-hover: #2a2a2a;
     --control-line: #4a4a4a;
@@ -133,6 +134,7 @@
   display: inline-grid;
   place-items: center;
   min-width: 30px;
+  min-height: 30px;
   padding: 0 8px;
   align-self: stretch;
 }
@@ -143,7 +145,7 @@
 }
 
 .director select,
-.director input:not([type="checkbox"]) {
+.director input:not([type="checkbox"]):not([type="range"]) {
   padding: 3px 6px;
   border: 1px solid var(--control-line);
   border-radius: 3px;
@@ -400,7 +402,7 @@
 
 /* Where the keys are, also for a quizmaster who tabs: a ring on the dark panel. */
 .director .sound-controls button:focus-visible,
-.sound-level input:focus-visible {
+.director .sound-level .slider:focus-visible {
   outline: 2px solid #8cc4ff;
   outline-offset: -2px;
 }
@@ -424,48 +426,21 @@
   text-decoration: line-through;
 }
 
-/* A level's slider drawn by the app, not the system, so that its knob
-   travels the whole track: at 100 % it ends where the track ends, and the
-   light part of the track (`--level`, 0 to 1) reaches the knob's middle.
-   The whole height takes a finger; the knob and the track are drawn in it. */
-.director .sound-level input {
+/* A level's slider (`slider.tsx`, drawn in `styles.css`): the whole height
+   takes a finger, with a bigger knob and the dark panel's colours. */
+.director .sound-level .slider {
   --knob: 20px;
+  --track: 6px;
+  --slider-lit: #8cc4ff;
+  --slider-unlit: #5c5c5c;
+  --slider-knob-line: transparent;
+  --slider-knob-shadow: rgba(0, 0, 0, 0.5);
   width: 100%;
-  min-width: 0;
   height: 32px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
 }
 
-.sound-level input::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(to right, #8cc4ff calc(var(--knob) / 2 + (100% - var(--knob)) * var(--level, 0)), #5c5c5c 0);
-}
-
-.sound-level input::-webkit-slider-thumb {
-  width: var(--knob);
-  height: var(--knob);
-  margin-top: calc(3px - var(--knob) / 2);
-  border: 0;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
-  -webkit-appearance: none;
-}
-
-.sound-level input:active::-webkit-slider-thumb {
-  transform: scale(1.15);
-}
-
-.director .sound-level-name[aria-pressed="true"] + input::-webkit-slider-thumb {
-  background: #a0a0a0;
+.director .sound-level-name[aria-pressed="true"] + .slider {
+  --slider-knob: #a0a0a0;
 }
 
 /* As wide as "100 %" always (5.5ch, as its space can be wider than a
@@ -520,7 +495,7 @@
     align-items: center;
   }
 
-  .director .sound-level input {
+  .director .sound-level .slider {
     height: 44px;
   }
 }
@@ -1389,6 +1364,11 @@
   border-radius: 4px;
 }
 
+/* The fieldset's and the column's gap spaces a hint, so no margin adds to it. */
+.settings p {
+  margin: 0;
+}
+
 /* What the last update check found, and the page to download from: copied into a message or a browser. */
 .settings .update-check {
   overflow-wrap: anywhere;
@@ -1647,6 +1627,12 @@
   align-items: center;
 }
 
+/* A field's name on one line, also beside a slider that would take its room. */
+.receiver .inline > span,
+.lights .inline > span {
+  white-space: nowrap;
+}
+
 .receiver .mono,
 .receiver .code {
   font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
@@ -1702,6 +1688,7 @@
   flex-direction: column;
   align-items: center;
   padding: 4px 6px;
+  text-align: center;
   border: 1px solid var(--line);
   border-left: 4px solid var(--good);
   border-radius: 4px;
@@ -2440,6 +2427,11 @@
   gap: 6px;
 }
 
+/* A brightness slider long enough for fine steps, beside its box. */
+.lights .number-box.with-slider input.slider {
+  flex: 0 0 180px;
+}
+
 .lights-channel {
   padding: 2px 4px;
   border: 1px solid var(--line);
@@ -2456,8 +2448,11 @@
   flex-wrap: wrap;
 }
 
+/* The names in one column, so that the choices line up; a longer name
+   wraps in it rather than push its choice out of line. */
 .lights-when .inline > span:first-child {
-  min-width: 150px;
+  flex: 0 0 170px;
+  white-space: normal;
 }
 
 .lights-swatches {

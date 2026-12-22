@@ -3,7 +3,7 @@
 // answers, the right answer once shown, info slides), and the levels of
 // the voice, the effects and the music on this computer.
 
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import { useApp, useRun } from "../app-context";
 import { useReadPartSwitch, type ReadAloudSwitch } from "../audio/read-aloud";
@@ -12,6 +12,7 @@ import { useSoundLevels } from "../hooks";
 import type { StringKey } from "../i18n";
 import { CheckIcon, MutedIcon, QuestionIcon, SoundIcon, TextIcon } from "../icons";
 import { readPreference, writePreference } from "../preferences";
+import { Slider } from "../slider";
 import type { GameView, ReadAloud, SoundChannel, SoundLevels } from "../types";
 import { CommandButton } from "./CommandButton";
 import { levelMemory } from "./sound-levels";
@@ -113,8 +114,7 @@ function SoundLevelSliders({ levels }: { levels: SoundLevels }) {
             <span>{t(name)}</span>
             <span className="sound-level-value">{t("percent", { n: levels[channel] })}</span>
           </button>
-          <input
-            type="range"
+          <Slider
             min={0}
             max={MAX_PLAYER_VOLUME}
             step={LEVEL_STEP}
@@ -123,8 +123,6 @@ function SoundLevelSliders({ levels }: { levels: SoundLevels }) {
             onPointerDown={() => noteStart(channel)}
             onFocus={() => noteStart(channel)}
             onChange={(e) => set(channel, Number(e.target.value))}
-            // How far the track is lit, to the knob's middle (`director.css`).
-            style={{ "--level": levels[channel] / MAX_PLAYER_VOLUME } as CSSProperties}
           />
         </div>
       ))}
