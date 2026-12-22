@@ -162,7 +162,7 @@ fn download() -> CmdResult<Vec<u8>> {
     if !from_the_library(response.get_uri()) {
         return Err(AppError::LibraryRedirected { to: response.get_uri().to_string() });
     }
-    response.body_mut().with_config().limit(MAX_DOWNLOAD_BYTES).read_to_vec().map_err(failed)
+    crate::read_at_most(response.body_mut(), MAX_DOWNLOAD_BYTES).map_err(failed)
 }
 
 /// Talks to the library over HTTPS only, redirects included.

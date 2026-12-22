@@ -11,7 +11,7 @@
 //! ZIP64 end record in the file is checked, not only the last. For the same
 //! reason a file of more than `MAX_END_RECORDS` end records is refused: the
 //! reader would read the entry headers again for each one that fails, up to
-//! 65,535 every time.
+//! 65,535 every time. ZIP64 end records are limited the same way.
 
 use memchr::memmem;
 use std::collections::HashSet;
@@ -28,8 +28,8 @@ const ZIP64_END_COUNTS: usize = 40;
 /// What a ZIP64 end record's size leaves out: its signature and the size.
 const ZIP64_END_OVERHEAD: u64 = 12;
 const ZIP64_LOCATOR_LEN: usize = 20;
-/// How many end records a file may hold before it is refused: a quiz file
-/// holds one and chance matches in media are rare, so more is a file made
+/// How many end records, or ZIP64 end records, a file may hold before it is
+/// refused: a quiz file holds one and chance matches in media are rare, so more is a file made
 /// to be opened slowly.
 pub const MAX_END_RECORDS: usize = 64;
 /// How many ZIP64 end records counting too many a file may hold before it
@@ -49,7 +49,8 @@ pub enum Verdict {
     /// end record, which is how the reader finds it. Also a file of more
     /// than `MAX_SUSPECTS` ZIP64 end records counting too many.
     CountsTooMany,
-    /// More than `MAX_END_RECORDS` end records, whatever they count.
+    /// More than `MAX_END_RECORDS` end records or ZIP64 end records,
+    /// whatever they count.
     TooManyEndRecords,
 }
 
@@ -62,7 +63,7 @@ pub fn check(file: &mut (impl Read + Seek), limit: u64) -> io::Result<Verdict> {
 fn scan(file: &mut (impl Read + Seek), limit: u64, chunk_len: usize) -> io::Result<Verdict> {
     // Where the ZIP64 end records counting too many say they end.
     let mut suspects = HashSet::new();
-    let mut ends = 0;
+    let (mut ends, mut zip64_ends) = (0, 0);
     let mut chunk = Vec::with_capacity(chunk_len + ZIP64_END_COUNTS);
     // The file offset of `chunk[0]`.
     let mut start = 0;
@@ -83,14 +84,17 @@ fn scan(file: &mut (impl Read + Seek), limit: u64, chunk_len: usize) -> io::Resu
             match chunk.get(at + 3) {
                 Some(&ZIP64_END) => {
                     let Some(record) = chunk.get(at..at + ZIP64_END_COUNTS) else { continue };
-                    if u64_at(record, 24).max(u64_at(record, 32)) <= limit {
-                        continue;
+                    if u64_at(record, 24).max(u64_at(record, 32)) > limit {
+                        if let Some(end) = offset.checked_add(u64_at(record, 4)).and_then(|end| end.checked_add(ZIP64_END_OVERHEAD)) {
+                            suspects.insert(end);
+                        }
+                        if suspects.len() > MAX_SUSPECTS {
+                            return Ok(Verdict::CountsTooMany);
+                        }
                     }
-                    if let Some(end) = offset.checked_add(u64_at(record, 4)).and_then(|end| end.checked_add(ZIP64_END_OVERHEAD)) {
-                        suspects.insert(end);
-                    }
-                    if suspects.len() > MAX_SUSPECTS {
-                        return Ok(Verdict::CountsTooMany);
+                    zip64_ends += 1;
+                    if zip64_ends > MAX_END_RECORDS {
+                        return Ok(Verdict::TooManyEndRecords);
                     }
                 }
                 Some(&ZIP64_LOCATOR) => {
@@ -209,6 +213,16 @@ pub(crate) mod tests {
         for chunk_len in [64, 100, CHUNK] {
             assert_eq!(verdict(ends(MAX_END_RECORDS), chunk_len), Verdict::Opens, "chunks of {chunk_len}");
             assert_eq!(verdict(ends(MAX_END_RECORDS + 1), chunk_len), Verdict::TooManyEndRecords, "chunks of {chunk_len}");
+        }
+    }
+
+    #[test]
+    fn a_file_of_many_zip64_end_records_is_refused_whatever_they_count() {
+        // Without the locator and the end record, so only these are counted.
+        let records = |n| [zip64_end(3, 0)[..56].repeat(n), vec![b'.'; 50]].concat();
+        for chunk_len in [64, 100, CHUNK] {
+            assert_eq!(verdict(records(MAX_END_RECORDS), chunk_len), Verdict::Opens, "chunks of {chunk_len}");
+            assert_eq!(verdict(records(MAX_END_RECORDS + 1), chunk_len), Verdict::TooManyEndRecords, "chunks of {chunk_len}");
         }
     }
 

@@ -570,3 +570,21 @@ Template:
 - State: branch `claude/project-thread-z1j0j4`.
 - Next: once released, ask the colleague what Settings › Updates says; the published installer has no Authenticode signature, so a company policy that blocks unsigned programs in `%TEMP%` would show as a failed install.
 - Blockers / open questions: the colleague's actual reason is still unknown.
+
+## 2026-12-22 - security-review
+- Done: security review of the whole app and its fixes on
+  `claude/project-thread-2uvzm3`. Dependencies: `cargo audit` 22 to 0
+  vulnerabilities (one let a crafted quiz file crash the app), `npm audit`
+  15 to 0 (build and test tools only). Web research: more address forms
+  count as the local network, and a compressed page, library download or
+  model reply is limited by what it unpacks to (`read_at_most`). Sheet
+  export copies only pictures, sounds and videos; formulas after spaces or
+  with full-width signs are defused. A quiz file with many ZIP64 end records
+  is refused. An error of a formula in an `.ods` sheet stays empty with
+  calamine 0.39.
+- State: version unchanged (1.11.0); installed apps get this only with a
+  release. `cargo audit` still warns of 7 unmaintained or unsound crates
+  that the stack brings in (glib 0.18 and others), with no update to take.
+- Next: watch `windows-tests` in CI, as the lockfile moved some
+  Windows-only dependencies.
+- Blockers / open questions: none.

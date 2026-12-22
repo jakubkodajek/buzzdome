@@ -5,8 +5,8 @@
 //! media next to it, under their own names.
 
 use crate::{place_file, write_atomic, Context, FileAction, MediaSource, QuizFileError, Result};
-use calamine::{open_workbook_auto, Data, DataRef, Reader, SheetType, SheetVisible, Sheets, XlsxError};
-use quiz_core::{defused, export_table, exported_media, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, Quiz, QuizLanguage, Slide, Table, TypedCell};
+use calamine::{open_workbook_auto, Data, DataRef, Range, Reader, SheetType, SheetVisible, Sheets, XlsxError};
+use quiz_core::{defused, export_table, exported_media, import_tables, is_safe_reference, rows_without_correct, Category, CellType, ImportIssue, ImportNote, MediaKind, Quiz, QuizLanguage, Slide, Table, TypedCell};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -62,7 +62,8 @@ pub struct SheetExport {
     /// Media the quiz names that are not in it: their cells stay empty.
     pub missing: Vec<String>,
     /// Media the quiz names outside its media folder (an absolute path, a
-    /// `..`), never read: their cells stay empty.
+    /// `..`), or that are no picture, sound or video by their name, never
+    /// read: their cells stay empty.
     pub refused: Vec<String>,
     /// The sheet rows of questions with answers but none correct, which an
     /// import of the sheet would give a correct answer.
@@ -323,10 +324,27 @@ fn sheet_table(workbook: &mut Sheets<BufReader<fs::File>>, name: String, room: R
         whole => {
             let range = whole.worksheet_range(&name).map_err(unreadable)?;
             let (top, left) = range.start().unwrap_or((0, 0));
-            let cells = range.used_cells().map(|(row, column, value)| Ok(((top + row as u32, left + column as u32), (cell_text(value), cell_type(value)))));
+            // An OpenDocument sheet gives a formula's error as text (`#N/A`).
+            let formulas = if matches!(whole, Sheets::Ods(_)) { whole.worksheet_formula(&name).map_err(unreadable)? } else { Range::default() };
+            let cells = range.used_cells().map(|(row, column, value)| {
+                let at = (top + row as u32, left + column as u32);
+                let error = matches!(value, Data::String(text) if is_error_text(text)) && formulas.get_value(at).is_some_and(|formula| !formula.is_empty());
+                let value = if error { &Data::Empty } else { value };
+                Ok((at, (cell_text(value), cell_type(value))))
+            });
             table(name, cells, room)
         }
     }
+}
+
+/// Whether a formula's text is an error as LibreOffice words it: `#N/A`,
+/// `#DIV/0!`, `#NAME?`, `Err:502`, `Chyba:502`; not `#FF0000`.
+fn is_error_text(text: &str) -> bool {
+    if let Some(name) = text.strip_prefix('#') {
+        return name == "N/A" || name.len() > 1 && name.ends_with(['!', '?']) && !name.contains(|c: char| c.is_whitespace() || c.is_lowercase());
+    }
+    let number = text.strip_prefix("Err:").or_else(|| text.strip_prefix("Chyba:"));
+    number.is_some_and(|number| number.len() == 3 && number.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// A sheet's table from its cells and their (row, column), in any order.
@@ -471,7 +489,8 @@ fn iso_date_time_text(iso: &str) -> Option<String> {
     let (hour, minute) = (time.next()?.parse::<u8>().ok()?, time.next()?.parse::<u8>().ok()?);
     let second = time.next().map_or(Some(0.0), |second| second.parse::<f64>().ok())?;
     let (month, day) = (u8::try_from(month).ok()?, u8::try_from(day).ok()?);
-    Some(date_time_text((year, month, day), (hour, minute, second.round() as u8)))
+    // A last half second is not carried to the next minute.
+    Some(date_time_text((year, month, day), (hour, minute, second.round().min(59.0) as u8)))
 }
 
 /// An OpenDocument duration (`PT10H30M00S`, `-PT1H`) in whole seconds.
@@ -664,8 +683,9 @@ pub fn export_sheet(quiz: &Quiz, root: &Path, dest: &Path, separator: u8, langua
     let mut names = BTreeMap::new();
     let (mut missing, mut refused) = (Vec::new(), Vec::new());
     for reference in exported_media(quiz) {
-        // A quiz file can name any path; only its own media are copied out.
-        if !is_safe_reference(reference) {
+        // A quiz file can name any path and hold any file; only its own
+        // media are copied out, never a program next to the sheet.
+        if !is_safe_reference(reference) || MediaKind::of(reference).is_none() {
             refused.push(reference.to_string());
             continue;
         }
@@ -1157,6 +1177,28 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn an_export_copies_only_pictures_sounds_and_videos() {
+        let dir = temp_dir("export-type");
+        let (root, out) = (dir.join("draft"), dir.join("out"));
+        fs::create_dir_all(root.join("media")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let slides = ["media/film.exe", "media/flag.png", "media/photo.png.lnk"].iter().enumerate().map(|(i, file)| {
+            fs::write(root.join(file), b"content").unwrap();
+            let mut slide = Slide::new(format!("s{i}"), SlideContent::Billboard { title: "Round".into(), text: String::new() });
+            slide.picture = Some(file.to_string());
+            slide
+        });
+        let quiz = Quiz::new("Quiz", slides.collect());
+
+        let report = export_sheet(&quiz, &root, &out.join("quiz.csv"), b';', QuizLanguage::Cs).unwrap();
+        assert_eq!(report.refused, ["media/film.exe", "media/photo.png.lnk"]);
+        let mut written: Vec<_> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+        written.sort();
+        assert_eq!(written, ["flag.png", "quiz.csv"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A sheet of a test workbook: its name, whether it is hidden, its rows as XML.
     type SheetXml<'a> = (&'a str, bool, &'a str);
 
@@ -1247,6 +1289,43 @@ mod tests {
         let SlideContent::Question(question) = &imported.slides[0].content else { panic!("a question") };
         assert_eq!(question.answers, ["PRAVDA", "NEPRAVDA", "0.71"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_formula_error_in_an_opendocument_sheet_is_empty() {
+        use std::io::Write;
+        let dir = temp_dir("ods-errors");
+        let path = dir.join("quiz.ods");
+        let text = |value: &str| format!(r#"<table:table-cell office:value-type="string"><text:p>{value}</text:p></table:table-cell>"#);
+        // As LibreOffice saves `=1/0`.
+        let error = |value: &str| {
+            format!(r#"<table:table-cell table:formula="of:=1/0" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>{value}</text:p></table:table-cell>"#)
+        };
+        let row = |cells: &[String]| format!("<table:table-row>{}</table:table-row>", cells.concat());
+        let formula = |value: &str| format!(r#"<table:table-cell table:formula="of:=[.A9]" office:value-type="string" calcext:value-type="string"><text:p>{value}</text:p></table:table-cell>"#);
+        let rows = [
+            row(&["Q", "A", "B", "C", "D", "E", "F"].map(text)),
+            row(&[text("Error?"), text("#N/A"), error("#DIV/0!"), error("#N/A"), error("Err:502"), formula("#1 hit"), formula("#FF0000")]),
+        ];
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet><table:table table:name="Round">{}</table:table></office:spreadsheet></office:body></office:document-content>"#,
+            rows.concat()
+        );
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>"#;
+        for (name, bytes) in [("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("META-INF/manifest.xml", manifest), ("content.xml", &content)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        // The text a quiz writer typed stays, a formula's error does not.
+        assert_eq!(read_tables(&path).unwrap()[0].rows[1], ["Error?", "#N/A", "", "", "", "#1 hit", "#FF0000"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_half_second_of_an_opendocument_time_stays_in_its_minute() {
+        assert_eq!(iso_date_time_text("2024-02-29T23:59:59.999").as_deref(), Some("29.2.2024 23:59:59"));
     }
 
     #[test]
