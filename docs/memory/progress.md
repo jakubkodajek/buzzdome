@@ -564,3 +564,21 @@ Template:
 - State: `make check` not run in this step; no check output for the round was in the material. Branch `claude/project-thread-b1ldt0`, HEAD `093b0dd`, not pushed.
 - Next: run `make check` on `093b0dd` and show the output; then apply the pending doc lines (SF-8, QZ-11, design.md sections for rules 10, reading, receiver, lights, updates, sheet, AI changes, Studio), checking each against the code (the fix2 entry wins).
 - Blockers / open questions: known gaps left: RV-27 a draft.json pointer that cannot be written is only logged (no UI warning; after a Save As a restart names the earlier file); RV-57 "A"/"V" after "kolik" before a lowercase word reads as a unit (pinned trade-off, `readAs` fixes it); Shift resize of a question's answers above the bar band may grow wider than the stage (a shipped test requires it); English reading still splits a grouped number after a spaced "+" in a sum. Czech "+" numbers read as phone groups only at the start of the text or after a phone word (tel., volejte, infolinka, telefonní číslo, …); "Číslo: +420 …" without a phone word reads as one amount, as on main. Hardware not yet checked: the SoundSwitch release at quit, and how Windows reports a journal deleted while open.
+
+## 2026-12-22 - security-review
+- Done: security review of the whole app and its fixes on
+  `claude/project-thread-2uvzm3`. Dependencies: `cargo audit` 22 to 0
+  vulnerabilities (one let a crafted quiz file crash the app), `npm audit`
+  15 to 0 (build and test tools only). Web research: more address forms
+  count as the local network, and a compressed page, library download or
+  model reply is limited by what it unpacks to (`read_at_most`). Sheet
+  export copies only pictures, sounds and videos; formulas after spaces or
+  with full-width signs are defused. A quiz file with many ZIP64 end records
+  is refused. An error of a formula in an `.ods` sheet stays empty with
+  calamine 0.39.
+- State: version unchanged (1.11.0); installed apps get this only with a
+  release. `cargo audit` still warns of 7 unmaintained or unsound crates
+  that the stack brings in (glib 0.18 and others), with no update to take.
+- Next: watch `windows-tests` in CI, as the lockfile moved some
+  Windows-only dependencies.
+- Blockers / open questions: none.
