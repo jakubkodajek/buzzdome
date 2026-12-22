@@ -28,7 +28,7 @@ use quiz_ai::quiz_edits::{self, QuizChange};
 use quiz_core::{QuizLanguage, Theme};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -466,7 +466,7 @@ fn fetch_html(url: &str, typed: &[Url]) -> Option<(String, String)> {
         if !response.status().is_success() || content_type.as_deref().is_some_and(|t| !t.contains("html") && !t.starts_with("text/")) {
             return None;
         }
-        let bytes = response.body_mut().with_config().limit(web_page::MAX_PAGE_BYTES).read_to_vec().ok()?;
+        let bytes = crate::read_at_most(response.body_mut(), web_page::MAX_PAGE_BYTES).ok()?;
         return Some((at.to_string(), web_page::page_html(&bytes, content_type.as_deref())));
     }
     None
@@ -586,7 +586,8 @@ fn ask(model: &LocalModel, server: &Server, body: Value, cancelled: &AtomicBool,
             }
         }
     }
-    let reader = response.into_body().into_with_config().limit(MAX_REPLY_BYTES).reader();
+    // The first limit counts bytes as received, the second as unpacked (`read_at_most`).
+    let reader = response.into_body().into_with_config().limit(MAX_REPLY_BYTES).reader().take(MAX_REPLY_BYTES);
     asking::read_stream(BufReader::new(reader), cancelled, reading, progress, stream_failed)
 }
 
@@ -622,7 +623,8 @@ fn is_this_computer(address: &str) -> bool {
 }
 
 fn read_body(response: &mut ureq::http::Response<ureq::Body>, url: &str) -> CmdResult<String> {
-    response.body_mut().with_config().limit(MAX_REPLY_BYTES).read_to_string().map_err(|e| unreachable(url, e))
+    let bytes = crate::read_at_most(response.body_mut(), MAX_REPLY_BYTES).map_err(|e| unreachable(url, e))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A request that did not get a reply from the server at `url`.
@@ -659,7 +661,7 @@ mod tests {
     use super::*;
     use quiz_ai::local_model::{Attachment, AttachmentContent, DEFAULT_URL};
     use quiz_core::QuizLanguage;
-    use std::io::{BufRead, Read, Write};
+    use std::io::{BufRead, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
 
@@ -833,6 +835,34 @@ mod tests {
         // A page on this computer the request did not name is not read at all.
         assert_eq!(fetch_html(base.join("stary").unwrap().as_str(), &[]), None);
         assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_page_that_unpacks_past_the_limit_is_not_read() {
+        // Each repetition is one gzip member of 64 KiB of spaces; members follow each other in one file (RFC 1952).
+        let member = {
+            let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            gzip.write_all(&[b' '; 1 << 16]).unwrap();
+            gzip.finish().unwrap()
+        };
+        let page = |unpacked: u64| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let body = member.repeat((unpacked >> 16) as usize);
+            assert!((body.len() as u64) < web_page::MAX_PAGE_BYTES);
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            });
+            fetch_html(&url, &[Url::parse(&url).unwrap()]).map(|(_, html)| html.len() as u64)
+        };
+        assert_eq!(page(web_page::MAX_PAGE_BYTES), Some(web_page::MAX_PAGE_BYTES));
+        assert_eq!(page(web_page::MAX_PAGE_BYTES + (1 << 16)), None);
+        assert_eq!(page(64 << 20), None);
     }
 
     #[test]

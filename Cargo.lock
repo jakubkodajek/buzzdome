@@ -387,6 +387,7 @@ name = "buzzdome"
 version = "1.11.0"
 dependencies = [
  "buzzers",
+ "flate2",
  "fontdb",
  "fs4",
  "libc",
