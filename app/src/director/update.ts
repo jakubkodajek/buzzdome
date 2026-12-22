@@ -1,7 +1,8 @@
-// What the Director says of a newer version of the app (`UpdateBanner`).
+// What the Director says of a newer version of the app (`UpdateBanner`, Settings).
 
+import type { UpdateCheck } from "../hooks";
 import type { Lang, Translate } from "../i18n";
-import { isAppError } from "../messages";
+import { errorText, isAppError } from "../messages";
 import type { AvailableUpdate, UpdateProgress } from "../types";
 
 /**
@@ -33,4 +34,19 @@ export function installStatus(t: Translate, version: string, progress: UpdatePro
  */
 export function waitsForShow(error: unknown): boolean {
   return isAppError(error) && error.code === "showRunning";
+}
+
+/** Where the newest version can be downloaded by hand when the app cannot ask for it (`plugins.updater.endpoints` names its `latest.json`). */
+export const RELEASES_PAGE = "https://github.com/jakubkodajek/Buzzdome/releases/latest";
+
+/**
+ * What Settings says of the last check for a newer version, given whether a
+ * show runs (`showRunning`), when the banner that offers it stays hidden.
+ */
+export function updateCheckText(t: Translate, check: UpdateCheck, showRunning: boolean): string {
+  if (check.checking || (check.update === undefined && check.error === null)) return t("updateChecking");
+  if (check.error !== null) return errorText(t, check.error);
+  if (!check.update) return t("updateCurrent");
+  const version = check.update.version;
+  return showRunning ? t("updateWaitsForShow", { version }) : t("updateOffered", { version });
 }

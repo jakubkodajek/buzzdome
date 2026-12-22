@@ -366,8 +366,12 @@ pub enum AppError {
     /// No newer version was found to install.
     #[error("no newer version of the app was found")]
     NoUpdate,
-    /// Checking for, downloading or installing a newer version failed;
-    /// `detail` is the updater's message.
+    /// The update server could not be asked whether a newer version is out,
+    /// or its answer was not read; `detail` is the updater's message.
+    #[error("checking for a newer version of the app failed: {detail}")]
+    UpdateCheckFailed { detail: String },
+    /// Downloading or installing a newer version failed; `detail` is the
+    /// updater's message.
     #[error("updating the app failed: {detail}")]
     UpdateFailed { detail: String },
     /// A new version of the app is being installed, which ends the app.
@@ -537,7 +541,7 @@ impl From<LearnError> for AppError {
 
 impl From<tauri_plugin_updater::Error> for AppError {
     fn from(e: tauri_plugin_updater::Error) -> AppError {
-        AppError::UpdateFailed { detail: e.to_string() }
+        AppError::UpdateFailed { detail: crate::updates::error_chain(&e) }
     }
 }
 
