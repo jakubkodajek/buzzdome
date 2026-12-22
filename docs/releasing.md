@@ -90,6 +90,18 @@ Intel).
   itself and starts again.
 - Debug builds (`npm run tauri dev`, the E2E tests) never ask the server.
 
+## When an installed app offers no update
+
+The banner says nothing when the server cannot be asked (no internet, a
+proxy or firewall that refuses GitHub) and stays hidden while a show is
+open in the Director, a resumed one included. Settings › Updates
+shows what the last check found and why it failed, with the updater's own
+words and their causes, and its *Check for updates* asks the server again.
+The same reason is in the app's log (`buzzdome.log` in the app's log
+folder, `%LOCALAPPDATA%\cz.kodajek.quizshow\logs` on Windows), as
+`checking for an update failed: ...`. To tell the network apart from the
+app, open the `latest.json` address above in a browser on that computer.
+
 ## The AI tools
 
 The MCP server that `docs/ai-assistants.md` describes is the app itself

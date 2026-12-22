@@ -1023,13 +1023,16 @@ pub fn rows_without_correct(quiz: &Quiz) -> Vec<u32> {
 }
 
 /// Whether a spreadsheet program would take `cell` for a formula, which can
-/// run commands when the sheet is opened: it starts with `=`, `@`, a tab, a
-/// carriage return, or `+` or `-` not followed by just a number.
+/// run commands when the sheet is opened: it starts, after any spaces and
+/// line breaks, with `=`, `@`, or `+` or `-` not followed by just a number,
+/// also full-width as Japanese programs read them (OWASP, "CSV Injection").
+/// A file opened with another list separator than it was written with can
+/// still show a formula from the middle of a cell.
 fn looks_like_formula(cell: &str) -> bool {
-    let mut chars = cell.chars();
+    let mut chars = cell.trim_start().chars();
     match chars.next() {
-        Some('=' | '@' | '\t' | '\r') => true,
-        Some('+' | '-') => {
+        Some('=' | '@' | '＝' | '＠') => true,
+        Some('+' | '-' | '＋' | '－') => {
             let rest = chars.as_str();
             !rest.starts_with(|c: char| c.is_ascii_digit()) || !rest.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
         }
@@ -1038,14 +1041,21 @@ fn looks_like_formula(cell: &str) -> bool {
 }
 
 /// Whether an export puts a `'` before `cell`: it looks like a formula, or
-/// would after the `'`s it starts with, so the import knows which to take off.
+/// would after the `'`s it starts with, so the import knows which to take
+/// off; or it starts with a tab or a carriage return, which OWASP lists as
+/// well. The import trims cells first, so spaces between the `'`s and at
+/// the end make no difference here.
 fn needs_quote(cell: &str) -> bool {
-    looks_like_formula(cell.trim_start_matches('\''))
+    let cell = cell.trim_end();
+    let text = cell.trim_start_matches(|c: char| c == '\'' || c.is_whitespace());
+    cell[..cell.len() - text.len()].contains(['\t', '\r']) || looks_like_formula(text)
 }
 
 /// A cell for export: one that looks like a formula gets a leading `'`, so
 /// a spreadsheet program shows it as text; the import takes it off again.
+/// Its line breaks become `\n`, as the import reads them.
 pub fn defused(cell: String) -> String {
+    let cell = if cell.contains("\r\n") { cell.replace("\r\n", "\n") } else { cell };
     if needs_quote(&cell) { format!("'{cell}") } else { cell }
 }
 
@@ -1756,6 +1766,32 @@ mod tests {
         let imported = import_tables(&[Table { name: String::new(), first_row: 1, rows, ..Table::default() }], &[], 3).unwrap();
         let back = &imported.slides[0].1;
         assert_eq!((question(back), &back.notes), (question(&quiz.slides[0]), &quiz.slides[0].notes));
+    }
+
+    #[test]
+    fn every_start_a_spreadsheet_reads_as_a_formula_is_defused() {
+        for cell in ["=1+1", "+1+1", "-1+1", "@SUM(1)", "\t=1", "\r=1", "\n=1", "＝1+1", "＋1+1", "－1+1", "＠SUM(1)", " =1+1", "\u{a0}=1+1"] {
+            assert_eq!(defused(cell.into()), format!("'{cell}"), "{cell:?}");
+            assert_eq!(undefused(&defused(cell.into())), cell);
+        }
+        for cell in ["", " ", "\n", "\t", "'\n", "-5", "-5 ", "-5\n", "+3,5", "＋5 ", "1=1", "a@b.cz", " a", "\nText"] {
+            assert_eq!(defused(cell.into()), cell, "{cell:?}");
+        }
+    }
+
+    #[test]
+    fn any_cell_comes_back_from_an_export_as_the_import_trims_it() {
+        // Every text of up to four of these characters.
+        let mut cells = vec![String::new()];
+        for _ in 0..4 {
+            let longer: Vec<String> = cells.iter().flat_map(|cell| ["'", " ", "\t", "\n", "\r\n", "\u{a0}", "=", "-", "5", "a"].map(|c| format!("{cell}{c}"))).collect();
+            cells.extend(longer);
+        }
+        for cell in cells {
+            // The CSV reader turns a `\r\n` in a cell into `\n`.
+            let read = defused(cell.clone()).replace("\r\n", "\n");
+            assert_eq!(undefused(read.trim()).trim(), cell.replace("\r\n", "\n").trim(), "{cell:?}");
+        }
     }
 
     #[test]

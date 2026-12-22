@@ -666,6 +666,8 @@ mod tests {
         assert_eq!(*opened.lock().unwrap(), 2);
         assert_eq!(lights.universe().get(1), 179);
         assert_eq!(*sent.lock().unwrap(), [Signal::Slide { number: 2 }]);
+        // A connected output is told just after its first frame went out.
+        wait_until(|| matches!(statuses.lock().unwrap().last(), Some(OutputStatus::Connected { .. })));
         let mut statuses = statuses.lock().unwrap().clone();
         statuses.dedup();
         assert!(matches!(statuses[..], [OutputStatus::Connected { .. }, OutputStatus::Lost { .. }, OutputStatus::Connected { .. }]));

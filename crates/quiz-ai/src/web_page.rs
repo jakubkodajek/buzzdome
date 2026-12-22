@@ -205,7 +205,10 @@ fn names_local_network(url: &Url) -> bool {
 /// and 240/4 with the broadcast address (RFC 6890). IPv6: loopback,
 /// unspecified, unique local fc00::/7, link-local fe80::/10, site-local
 /// fec0::/10, multicast, and an address that carries a local IPv4 one:
-/// IPv4-mapped and IPv4-compatible, NAT64 64:ff9b::/96 and 6to4 2002::/16.
+/// IPv4-mapped, IPv4-compatible and IPv4-translated ::ffff:0:0:0/96, NAT64
+/// 64:ff9b::/96 and 6to4 2002::/16. So are the prefixes no website is at:
+/// a local network's own NAT64 64:ff9b:1::/48 (RFC 8215) and Teredo
+/// 2001::/32 (RFC 4380).
 pub fn is_local_address(ip: std::net::IpAddr) -> bool {
     use std::net::{IpAddr, Ipv4Addr};
     match ip {
@@ -232,6 +235,9 @@ pub fn is_local_address(ip: std::net::IpAddr) -> bool {
                 || (s[0] & 0xffc0) == 0xfec0
                 // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d).
                 || s[..5] == [0; 5] && matches!(s[5], 0 | 0xffff) && v4(s[6], s[7])
+                || s[..6] == [0, 0, 0, 0, 0xffff, 0] && v4(s[6], s[7])
+                || s[..3] == [0x64, 0xff9b, 1]
+                || s[..2] == [0x2001, 0]
                 || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] && v4(s[6], s[7])
                 || s[0] == 0x2002 && v4(s[1], s[2])
         }
@@ -733,12 +739,16 @@ mod tests {
             "http://[::7f00:1]/",
             "http://[64:ff9b::7f00:1]/",
             "http://[2002:c0a8:101::1]/",
+            // IPv4-translated, NAT64 of a local network, and Teredo.
+            "http://[::ffff:0:c0a8:101]/",
+            "http://[64:ff9b:1::7f00:1]/",
+            "http://[2001:0:808:808::1]/",
             "http://[fec0::1]/",
             "http://[ff02::1]/",
         ] {
             assert!(!may_read(&url(local), &[]), "{local}");
         }
-        for public in ["https://internal.example.com/", "https://lan.cz/", "https://[64:ff9b::808:808]/", "https://[2002:808:808::1]/", "http://198.20.0.1/", "http://192.0.2.1/"] {
+        for public in ["https://internal.example.com/", "https://lan.cz/", "https://[64:ff9b::808:808]/", "https://[2002:808:808::1]/", "https://[::ffff:0:808:808]/", "https://[2001:4860:4860::8888]/", "http://198.20.0.1/", "http://192.0.2.1/"] {
             assert!(may_read(&url(public), &[]), "{public}");
         }
         // What a public name resolves to is checked by its address.

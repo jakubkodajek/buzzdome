@@ -182,6 +182,19 @@ fn https_agent(max_redirects: u32, timeout: std::time::Duration) -> ureq::Agent 
     ureq::Agent::config_builder().https_only(true).max_redirects(max_redirects).timeout_global(Some(timeout)).build().into()
 }
 
+/// The whole of `body`, refused when it is longer than `max` bytes. `ureq`
+/// counts its own limit as received, so a small compressed reply could
+/// still unpack to gigabytes.
+fn read_at_most(body: &mut ureq::Body, max: u64) -> Result<Vec<u8>, ureq::Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    body.with_config().limit(max).reader().take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(ureq::Error::BodyExceedsLimit(max));
+    }
+    Ok(bytes)
+}
+
 /// The show state. The app's locks are taken in one order: the editor's
 /// (`editor::lock`), then this one, then the learn lock (`hardware`). So
 /// code holding the learn lock never waits for this one, which a journal

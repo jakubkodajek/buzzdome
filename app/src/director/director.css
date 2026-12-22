@@ -1369,6 +1369,12 @@
   margin: 0;
 }
 
+/* What the last update check found, and the page to download from: copied into a message or a browser. */
+.settings .update-check {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .settings label {
   display: flex;
   gap: 10px;

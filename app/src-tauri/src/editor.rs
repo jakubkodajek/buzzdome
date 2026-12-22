@@ -799,6 +799,21 @@ mod tests {
         dir
     }
 
+    /// Here and not in quiz-core: Tauri turns on serde_json's `raw_value`,
+    /// which reads such text again (RUSTSEC-2026-0650).
+    #[test]
+    fn a_quiz_nested_too_deep_is_refused() {
+        let mut nested = "1".to_string();
+        for _ in 0..400 {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        for deep in [nested, format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000))] {
+            let json = format!(r#"{{"schemaVersion":1,"title":"Quiz","slides":[],"more":{deep}}}"#);
+            assert!(matches!(Quiz::from_json(&json), Err(quiz_core::QuizJsonError::Syntax(_))));
+        }
+    }
+
     #[test]
     fn the_editor_is_told_warnings_apart_from_problems() {
         let root = editor_dir("checked");
