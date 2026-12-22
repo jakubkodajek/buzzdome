@@ -15,7 +15,7 @@ import { stepSelection } from "../media-player";
 import type { IconColor, MonitorInfo } from "../types";
 import type { ReadAloudSwitch } from "../audio/read-aloud";
 import type { LaunchCheckSetting } from "./launch-check";
-import { updateCheckText } from "./update";
+import { RELEASES_PAGE, updateCheckText } from "./update";
 import { VoicesSettings } from "./VoicesSettings";
 import { LOOKS, readLook, type DirectorLook, type Look } from "./look";
 
@@ -202,9 +202,10 @@ function AppUpdates() {
     <fieldset>
       <legend>{t("updates")}</legend>
       {version && <p className="muted">{t("appVersion", { name: t("appTitle"), version })}</p>}
-      <p className="muted" role="status">
+      <p className="muted update-check" role="status">
         {updateCheckText(t, check, showRunning)}
       </p>
+      {check.error !== null && <p className="muted update-check">{t("updateByHand", { url: RELEASES_PAGE })}</p>}
       <button onClick={checkAgain} disabled={check.checking}>
         {t("updateCheckNow")}
       </button>

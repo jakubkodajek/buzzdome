@@ -36,6 +36,9 @@ export function waitsForShow(error: unknown): boolean {
   return isAppError(error) && error.code === "showRunning";
 }
 
+/** Where the newest version can be downloaded by hand when the app cannot ask for it (`plugins.updater.endpoints` names its `latest.json`). */
+export const RELEASES_PAGE = "https://github.com/jakubkodajek/Buzzdome/releases/latest";
+
 /**
  * What Settings says of the last check for a newer version, given whether a
  * show runs (`showRunning`), when the banner that offers it stays hidden.

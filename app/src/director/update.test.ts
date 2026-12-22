@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n";
-import { installQuestion, installStatus, updateCheckText, waitsForShow } from "./update";
+import { installQuestion, installStatus, RELEASES_PAGE, updateCheckText, waitsForShow } from "./update";
 
 const t = translator("en");
 
@@ -72,5 +72,13 @@ describe("updateCheckText", () => {
   it("says a newer version waits for the show, as the banner is hidden meanwhile", () => {
     expect(updateCheckText(t, check({ update: newer }), false)).toBe(t("updateOffered", { version: "0.2.0" }));
     expect(updateCheckText(t, check({ update: newer }), true)).toBe(t("updateWaitsForShow", { version: "0.2.0" }));
+  });
+});
+
+describe("RELEASES_PAGE", () => {
+  it("is the release page of the repository the updater asks", async () => {
+    const config = (await import("../../src-tauri/tauri.conf.json")).default;
+    const endpoint: string = config.plugins.updater.endpoints[0];
+    expect(endpoint).toBe(`${RELEASES_PAGE}/download/latest.json`);
   });
 });
