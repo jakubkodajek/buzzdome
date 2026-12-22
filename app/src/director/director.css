@@ -309,6 +309,18 @@
   overflow-wrap: break-word;
 }
 
+/* Alone in its row, it is drawn as the commands above and below it. */
+.director .command-row > .command.compact:only-child {
+  flex-direction: row;
+  gap: 10px;
+  padding: 2px 12px;
+  text-align: left;
+}
+
+.director .command-row > .command.compact:only-child .command-label {
+  font-size: inherit;
+}
+
 /* The show's sound at the foot of the command panel: the reading switches
    in one row, then for each level its name and value over a slider as
    wide as the panel, all large enough for a finger. */
@@ -732,7 +744,8 @@
 .launch-check ul {
   max-height: 25vh;
   margin: 0;
-  padding: 0;
+  /* Room for a scroll bar that lies over the content (macOS), clear of the buttons. */
+  padding: 0 14px 0 0;
   overflow-y: auto;
   list-style: none;
 }
@@ -943,9 +956,6 @@
 }
 
 .grid th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   padding: 4px 8px;
   text-align: left;
   font-weight: 400;
@@ -953,6 +963,15 @@
   background: var(--head);
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--head-line);
+}
+
+/* The column names stay on top while a box of tables scrolls. A table among
+   a tab's other settings (Receiver) scrolls with them, and a row's name
+   always stays with its row. */
+:is(.table-wrap, .results-body) .grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .grid td {
@@ -1008,6 +1027,11 @@
   color: var(--text);
 }
 
+/* The teams' names get the room the other columns leave. */
+.teams-tab .name-column {
+  width: 45%;
+}
+
 .grid tr.current .cell-input {
   color: #fff;
 }
@@ -1028,6 +1052,21 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* In a narrow window the table needs the larger share, or its last column falls outside. */
+@media (max-width: 1250px) {
+  .split.horizontal {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .split.horizontal .slide-grid td {
+    white-space: normal;
+  }
+
+  .split.horizontal .slide-grid td.ellipsis {
+    white-space: nowrap;
+  }
 }
 
 .split.vertical {
@@ -1115,6 +1154,13 @@
   height: 20px;
   margin: 0 6px;
   background: #6a6a6a;
+}
+
+/* Its toolbar takes two lines in a narrow window, where the separator would end the first. */
+@media (max-width: 1250px) {
+  .teams-tab .toolbar-separator {
+    display: none;
+  }
 }
 
 /* The Questions tab's toolbar keeps one line: what comes next gives way. */
@@ -1348,9 +1394,9 @@
   }
 }
 
+/* Not a flex column: WebKit counts a fieldset's legend twice there and leaves an empty line under it. */
 .settings-column {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 14px;
   min-width: 0;
 }
@@ -1964,6 +2010,11 @@
   display: none;
 }
 
+/* A long team name takes a second line before the table outgrows the window. */
+.results-body .grid td:not(.num) {
+  white-space: normal;
+}
+
 .results-body h2 {
   margin: 16px 0 8px;
   font-size: 14px;
@@ -2427,9 +2478,16 @@
   gap: 6px;
 }
 
-/* A brightness slider long enough for fine steps, beside its box. */
+/* A brightness slider long enough for fine steps, beside its box. As a
+   width, not a flex basis: WebKit (macOS) leaves a basis out of the size of
+   the field around it, and the field after it then lies over the box. */
+.lights .number-box.with-slider {
+  width: auto;
+}
+
 .lights .number-box.with-slider input.slider {
-  flex: 0 0 180px;
+  flex: none;
+  width: 180px;
 }
 
 .lights-channel {
@@ -2528,6 +2586,10 @@
 
 .buzzer-colours table {
   max-width: 640px;
+}
+
+.buzzer-colours thead th {
+  white-space: nowrap;
 }
 
 .buzzer-colours th small {

@@ -94,8 +94,8 @@ export function QuestionsTab({ view, quiz }: { view: GameView; quiz: Quiz | null
           <table className="grid slide-grid">
             <thead>
               <tr>
-                <th>{t("colIndex")}</th>
-                <th>{t("colQuestionNo")}</th>
+                <th className="num">{t("colIndex")}</th>
+                <th className="num">{t("colQuestionNo")}</th>
                 <th>{t("colThumbnail")}</th>
                 <th>{t("colType")}</th>
                 <th>{t("colContent")}</th>

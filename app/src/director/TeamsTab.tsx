@@ -228,11 +228,11 @@ function ShowTeams({ view, lost }: { view: GameView; lost: SettingsLost | null }
           <table className="grid">
             <thead>
               <tr>
-                <th>{t("name")}</th>
-                <th>{t("colBuzzer")}</th>
-                <th>{t("score")}</th>
+                <th className="name-column">{t("name")}</th>
+                <th className="num">{t("colBuzzer")}</th>
+                <th className="num">{t("score")}</th>
                 <th>{t("colLastResponse")}</th>
-                <th title={t("colTotalTimeHint")}>{t("colTotalTime")}</th>
+                <th className="num" title={t("colTotalTimeHint")}>{t("colTotalTime")}</th>
                 <th>{t("active")}</th>
                 {jokers && <th title={t("colJokerHint")}>{t("colJoker")}</th>}
               </tr>

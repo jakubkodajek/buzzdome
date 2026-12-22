@@ -27,8 +27,8 @@ export function ResponsesTab({ view }: { view: GameView }) {
           <table className="grid">
             <thead>
               <tr>
-                <th>{t("colTurn")}</th>
-                <th>{t("colBuzzer")}</th>
+                <th className="num">{t("colTurn")}</th>
+                <th className="num">{t("colBuzzer")}</th>
                 <th>{t("name")}</th>
                 <th>{t("colResponse")}</th>
                 <th />
@@ -58,10 +58,10 @@ export function ResponsesTab({ view }: { view: GameView }) {
           <table className="grid">
             <thead>
               <tr>
-                <th>{t("colBuzzer")}</th>
+                <th className="num">{t("colBuzzer")}</th>
                 <th>{t("name")}</th>
                 <th>{t("colResponse")}</th>
-                <th>{t("colTime")}</th>
+                <th className="num">{t("colTime")}</th>
               </tr>
             </thead>
             <tbody>
