@@ -1023,14 +1023,12 @@ pub fn rows_without_correct(quiz: &Quiz) -> Vec<u32> {
 }
 
 /// Whether a spreadsheet program would take `cell` for a formula, which can
-/// run commands when the sheet is opened: it starts with a tab or a line
-/// end, or, after any spaces, with `=`, `@`, or `+` or `-` not followed by
-/// just a number, also full-width as Japanese programs read them (OWASP,
-/// "CSV Injection").
+/// run commands when the sheet is opened: it starts, after any spaces and
+/// line breaks, with `=`, `@`, or `+` or `-` not followed by just a number,
+/// also full-width as Japanese programs read them (OWASP, "CSV Injection").
+/// A file opened with another list separator than it was written with can
+/// still show a formula from the middle of a cell.
 fn looks_like_formula(cell: &str) -> bool {
-    if cell.starts_with(['\t', '\r', '\n']) {
-        return true;
-    }
     let mut chars = cell.trim_start().chars();
     match chars.next() {
         Some('=' | '@' | '＝' | '＠') => true,
@@ -1043,9 +1041,14 @@ fn looks_like_formula(cell: &str) -> bool {
 }
 
 /// Whether an export puts a `'` before `cell`: it looks like a formula, or
-/// would after the `'`s it starts with, so the import knows which to take off.
+/// would after the `'`s it starts with, so the import knows which to take
+/// off; or it starts with a tab or a carriage return, which OWASP lists as
+/// well. The import trims cells first, so spaces between the `'`s and at
+/// the end make no difference here.
 fn needs_quote(cell: &str) -> bool {
-    looks_like_formula(cell.trim_start_matches('\''))
+    let cell = cell.trim_end();
+    let text = cell.trim_start_matches(|c: char| c == '\'' || c.is_whitespace());
+    cell[..cell.len() - text.len()].contains(['\t', '\r']) || looks_like_formula(text)
 }
 
 /// A cell for export: one that looks like a formula gets a leading `'`, so
@@ -1769,8 +1772,21 @@ mod tests {
             assert_eq!(defused(cell.into()), format!("'{cell}"), "{cell:?}");
             assert_eq!(undefused(&defused(cell.into())), cell);
         }
-        for cell in ["", " ", "-5", "+3,5", "1=1", "a@b.cz", " a"] {
+        for cell in ["", " ", "\n", "\t", "'\n", "-5", "-5 ", "-5\n", "+3,5", "＋5 ", "1=1", "a@b.cz", " a", "\nText"] {
             assert_eq!(defused(cell.into()), cell, "{cell:?}");
+        }
+    }
+
+    #[test]
+    fn any_cell_comes_back_from_an_export_as_the_import_trims_it() {
+        // Every text of up to four of these characters.
+        let mut cells = vec![String::new()];
+        for _ in 0..4 {
+            let longer: Vec<String> = cells.iter().flat_map(|cell| ["'", " ", "\t", "\n", "\u{a0}", "=", "-", "5", "a"].map(|c| format!("{cell}{c}"))).collect();
+            cells.extend(longer);
+        }
+        for cell in cells {
+            assert_eq!(undefused(defused(cell.clone()).trim()).trim(), cell.trim(), "{cell:?}");
         }
     }
 
