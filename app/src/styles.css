@@ -26,6 +26,65 @@ body,
   margin: 0;
 }
 
+/* Every slider (`slider.tsx`), drawn by the app, not the system, so that
+   its knob travels the whole track on every OS: at the maximum it ends
+   where the track ends, and the lit part of the track (`--level`, 0 to 1)
+   reaches the knob's middle. A screen sets the knob's and the track's size
+   and colours through the variables. */
+input.slider {
+  --knob: 16px;
+  --track: 4px;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+input.slider::-webkit-slider-runnable-track {
+  height: var(--track);
+  border-radius: calc(var(--track) / 2);
+  background: linear-gradient(to right, var(--slider-lit, var(--accent, #0067c0)) calc(var(--knob) / 2 + (100% - var(--knob)) * var(--level, 0)), var(--slider-unlit, #c4c4c4) 0);
+}
+
+input.slider::-webkit-slider-thumb {
+  width: var(--knob);
+  height: var(--knob);
+  margin-top: calc(var(--track) / 2 - var(--knob) / 2);
+  border: 1px solid var(--slider-knob-line, #8a8a8a);
+  border-radius: 50%;
+  background: var(--slider-knob, #fff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  -webkit-appearance: none;
+}
+
+input.slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+input.slider:focus {
+  outline: none;
+}
+
+input.slider:focus-visible {
+  outline: 2px solid var(--slider-lit, var(--accent, #0067c0));
+  outline-offset: 1px;
+}
+
+input.slider:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+input.slider:disabled::-webkit-slider-thumb {
+  transform: none;
+}
+
 .good-text {
   color: var(--good);
 }

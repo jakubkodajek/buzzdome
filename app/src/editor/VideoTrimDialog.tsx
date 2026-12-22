@@ -3,6 +3,7 @@ import { useApp } from "../app-context";
 import { PartPlayer } from "../audio/clip-player";
 import { trackTime } from "../format";
 import { setPlayback } from "../slide-video";
+import { Slider } from "../slider";
 import type { Replay, Span, VideoClip } from "../types";
 import { Dialog } from "./controls";
 import { onPartKeys, PART_COLOR, PART_COLORS, PartTimes, REPLAY_COLOR, ReplayChoice, usePartEditing } from "./part-editing";
@@ -124,8 +125,7 @@ export function VideoTrimDialog({ url, name, video, canReplay, onApply, onClose 
         </div>
         <div className="trim-seek">
           <div className="trim-track">
-            <input
-              type="range"
+            <Slider
               aria-label={t("trimPosition")}
               min={0}
               max={Math.round(durationMs ?? 0)}

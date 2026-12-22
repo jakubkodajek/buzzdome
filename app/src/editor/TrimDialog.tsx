@@ -4,6 +4,7 @@ import { ClipPlayer, inSpan, linearGain, sameSpan, WHOLE_FILE } from "../audio/c
 import { decodeAudioFile, MAX_DECODED_MINUTES } from "../audio/decode";
 import { type Samples } from "../audio/loudness";
 import { measureCopy } from "../audio/measure";
+import { Slider } from "../slider";
 import type { StringKey } from "../i18n";
 import type { SoundClip, Span } from "../types";
 import { Dialog } from "./controls";
@@ -311,8 +312,7 @@ export function TrimDialog({ url, name, sound, canReplay, onApply, onClose }: Tr
           {!ready && <p className="trim-status">{failed ? t(TRIM_UNREAD_KEYS[failed], { minutes: MAX_DECODED_MINUTES }) : t("loading")}</p>}
         </div>
         {zoomedIn && (
-          <input
-            type="range"
+          <Slider
             className="trim-scroll"
             aria-label={t("trimScroll")}
             min={0}

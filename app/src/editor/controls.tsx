@@ -9,6 +9,7 @@ import { charCount, parseTrackTime, trackTime } from "../format";
 import { useLatest } from "../hooks";
 import { CheckIcon, ChevronRightIcon, CrossIcon, MoreIcon } from "../icons";
 import { mediaFileName } from "../media";
+import { Slider } from "../slider";
 import type { TextField } from "../types";
 import { shortcutLabel, type Action } from "./actions";
 
@@ -134,8 +135,7 @@ export function NumberBox(props: {
   return (
     <span className={slider ? "number-box with-slider" : "number-box"}>
       {slider && (
-        <input
-          type="range"
+        <Slider
           min={min}
           max={max}
           step={step}
