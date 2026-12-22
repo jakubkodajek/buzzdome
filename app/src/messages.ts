@@ -127,6 +127,7 @@ const ERROR_KEYS: Record<Exclude<AppError["code"], WordedApart>, StringKey> = {
   learnTooFewPresses: "errLearnTooFewPresses",
   learnInconsistent: "errLearnInconsistent",
   noUpdate: "errNoUpdate",
+  updateCheckFailed: "errUpdateCheckFailed",
   updateFailed: "errUpdateFailed",
   updateInstalling: "errUpdateInstalling",
   voiceInstalling: "errVoiceInstalling",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n";
-import { installQuestion, installStatus, waitsForShow } from "./update";
+import { installQuestion, installStatus, updateCheckText, waitsForShow } from "./update";
 
 const t = translator("en");
 
@@ -46,5 +46,31 @@ describe("waitsForShow", () => {
     expect(waitsForShow({ code: "showRunning" })).toBe(true);
     expect(waitsForShow({ code: "updateFailed", detail: "signature" })).toBe(false);
     expect(waitsForShow(new Error("showRunning"))).toBe(false);
+  });
+});
+
+describe("updateCheckText", () => {
+  const newer = { version: "0.2.0", notes: { cs: "", en: "" }, aiApps: false };
+  const check = (part: Partial<Parameters<typeof updateCheckText>[1]>) => ({ update: undefined, checking: false, error: null, ...part });
+
+  it("says the server is being asked until it answers", () => {
+    expect(updateCheckText(t, check({}), false)).toBe(t("updateChecking"));
+    expect(updateCheckText(t, check({ update: null, checking: true }), false)).toBe(t("updateChecking"));
+  });
+
+  it("says why the server could not be asked, with the updater's words", () => {
+    const error = { code: "updateCheckFailed", detail: "error sending request: dns error" };
+    expect(updateCheckText(t, check({ error }), false)).toBe(`${t("errUpdateCheckFailed")} (error sending request: dns error)`);
+    // A failed check again says why, not the answer before it.
+    expect(updateCheckText(t, check({ update: null, error }), false)).toContain(t("errUpdateCheckFailed"));
+  });
+
+  it("says when the app is up to date", () => {
+    expect(updateCheckText(t, check({ update: null }), false)).toBe(t("updateCurrent"));
+  });
+
+  it("says a newer version waits for the show, as the banner is hidden meanwhile", () => {
+    expect(updateCheckText(t, check({ update: newer }), false)).toBe(t("updateOffered", { version: "0.2.0" }));
+    expect(updateCheckText(t, check({ update: newer }), true)).toBe(t("updateWaitsForShow", { version: "0.2.0" }));
   });
 });

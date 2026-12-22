@@ -218,8 +218,12 @@ export const api = {
   lightsBlackout: (on: boolean) => invoke<void>("lights_blackout", { on }),
   /** The 512 channel values the lights show now. */
   lightsUniverse: () => invoke<number[]>("lights_universe"),
-  /** The newer version of the app the update server offers, if any; asked until it answers once a run. */
-  updateCheck: () => invoke<AvailableUpdate | null>("update_check"),
+  /**
+   * The newer version of the app the update server offers, if any. The
+   * server is asked until it answers once a run, and again when `again`;
+   * otherwise its last answer is given.
+   */
+  updateCheck: (again: boolean) => invoke<AvailableUpdate | null>("update_check", { again }),
   /**
    * Downloads the update found, verifies it and installs it, telling
    * `onProgress` how the download goes; the app then starts again in the

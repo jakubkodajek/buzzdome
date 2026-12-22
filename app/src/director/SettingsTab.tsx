@@ -7,7 +7,7 @@ import redIcon from "../../src-tauri/icons/colors/buzzdome-red.png";
 import yellowIcon from "../../src-tauri/icons/colors/buzzdome-yellow.png";
 import { api } from "../api";
 import { useApp, useRun } from "../app-context";
-import { useAppIcon, useAppVersion, useHostWindowOpen } from "../hooks";
+import { useAppIcon, useAppVersion, useGameView, useHostWindowOpen, useUpdateCheck } from "../hooks";
 import type { Lang, StringKey } from "../i18n";
 import { readPreference, writePreference } from "../preferences";
 import { keyboardHelp } from "../keyboard";
@@ -15,6 +15,7 @@ import { stepSelection } from "../media-player";
 import type { IconColor, MonitorInfo } from "../types";
 import type { ReadAloudSwitch } from "../audio/read-aloud";
 import type { LaunchCheckSetting } from "./launch-check";
+import { updateCheckText } from "./update";
 import { VoicesSettings } from "./VoicesSettings";
 import { LOOKS, readLook, type DirectorLook, type Look } from "./look";
 
@@ -175,8 +176,8 @@ export function SettingsTab(props: { projector: ProjectorSettings; look: Directo
           </label>
           <p className="muted">{t("launchCheckHint")}</p>
         </fieldset>
+        <AppUpdates />
         <p className="muted">{keyboardHelp(t)}</p>
-        <AppVersion />
       </div>
     </div>
   );
@@ -187,11 +188,28 @@ function noSecondMonitor({ monitors, monitor }: ProjectorSettings): boolean {
   return monitor === null && monitors.length > 0 && monitors.every((m) => m.director);
 }
 
-/** The app's version, which an update changes. */
-function AppVersion() {
+/**
+ * The app's version and what the last check for a newer one found, or why
+ * it failed: the banner that offers an update says nothing when the server
+ * cannot be asked, nor while a show runs.
+ */
+function AppUpdates() {
   const { t } = useApp();
   const version = useAppVersion();
-  return version && <p className="muted">{t("appVersion", { name: t("appTitle"), version })}</p>;
+  const [check, checkAgain] = useUpdateCheck();
+  const showRunning = useGameView() !== null;
+  return (
+    <fieldset>
+      <legend>{t("updates")}</legend>
+      {version && <p className="muted">{t("appVersion", { name: t("appTitle"), version })}</p>}
+      <p className="muted" role="status">
+        {updateCheckText(t, check, showRunning)}
+      </p>
+      <button onClick={checkAgain} disabled={check.checking}>
+        {t("updateCheckNow")}
+      </button>
+    </fieldset>
+  );
 }
 
 /**
