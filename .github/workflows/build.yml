@@ -186,15 +186,15 @@ jobs:
         working-directory: app
         run: npm ci
 
-      # Built, then bundled, in two steps as release.yml does, so that the
-      # release's split (the signing key only in the bundling step, BF102)
-      # is tried here on every system first.
+      # Built, then bundled, in two steps as release.yml does, updater files
+      # and throwaway key included, so that they are tried here on every
+      # system first.
       - name: Build
         working-directory: app
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: npm run tauri -- build --no-bundle ${TARGET:+--target "$TARGET"} -- --locked
+        run: npm run tauri -- build --no-bundle ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.release.conf.json -- --locked
 
       - name: Bundle the installer
         working-directory: app
@@ -202,7 +202,11 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           BUNDLES: ${{ matrix.bundles }}
-        run: npm run tauri -- bundle ${TARGET:+--target "$TARGET"} --bundles "$BUNDLES"
+        run: |
+          npm run tauri -- signer generate --ci --force --write-keys "$RUNNER_TEMP/throwaway.key" > /dev/null
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/throwaway.key")
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+          npm run tauri -- bundle ${TARGET:+--target "$TARGET"} --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
 
       - uses: actions/upload-artifact@v4
         with:

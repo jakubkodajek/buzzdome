@@ -5,9 +5,11 @@ name: Release
 # repository, with the latest.json the installed apps read to learn of it.
 # How to release, and the secrets this needs: docs/releasing.md.
 #
-# No action from another repository runs here. The build jobs hold the key
-# whose signature every installed app trusts, so they run only the runner's
-# own tools (git, rustup, node, gh) and the app's locked dependencies.
+# The key whose signature every installed app trusts is only in the job
+# "sign", on a runner of its own: nothing is compiled there, and it runs no
+# action, only the runner's own tools (git, node, npm, gh) and the locked
+# Tauri CLI. The jobs that compile the app have no secret and no token that
+# can write to this repository.
 on:
   push:
     tags: ["v*"]
@@ -141,10 +143,7 @@ jobs:
 
   build:
     needs: prepare
-    # The release key's secrets can be kept in this environment, limited to v* tags.
-    environment: release
-    permissions:
-      contents: write # adds the files to the draft
+    permissions: {}
     strategy:
       fail-fast: true
       matrix:
@@ -157,8 +156,6 @@ jobs:
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             bundles: app,dmg
     runs-on: ${{ matrix.os }}
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       # The tagged commit, even if the tag moves meanwhile.
       - name: Fetch the code
@@ -182,8 +179,8 @@ jobs:
       - name: Fetch the voice libraries
         run: bash source/.github/scripts/sherpa-onnx-libs.sh source
 
-      # No install scripts, so nothing but the build itself runs next to the key;
-      # a Node.js older than the build tools need fails here.
+      # No install scripts, so nothing but the build itself runs; a Node.js
+      # older than the build tools need fails here.
       - name: Install UI dependencies
         working-directory: source/app
         run: |
@@ -191,62 +188,118 @@ jobs:
           npm ci --ignore-scripts --engine-strict
 
       # Everything that compiles (the UI build, every crate's build script and
-      # proc macro) runs here, with no secret in its environment (BF102).
-      # The app's own CLI (package.json), and cargo held to Cargo.lock.
+      # proc macro) runs here. The app's own CLI (package.json), and cargo held
+      # to Cargo.lock.
       - name: Build
         working-directory: source/app
         env:
           TARGET: ${{ matrix.target }}
         run: npm run tauri -- build --no-bundle ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.release.conf.json -- --locked
 
-      # The only step that holds the signing key: it bundles the app built
-      # above (no build command runs; the config sets no beforeBundleCommand),
-      # signs the macOS app ad hoc, and writes and signs the updater files
-      # with their version.
-      - name: Bundle and sign
+      # Bundles the app built above and signs the macOS app ad hoc. The
+      # bundler writes the updater files only when it can sign them, so it
+      # gets a key made here and thrown away; "sign" signs them for real.
+      - name: Bundle
         working-directory: source/app
+        env:
+          TARGET: ${{ matrix.target }}
+          BUNDLES: ${{ matrix.bundles }}
+        run: |
+          npm run tauri -- signer generate --ci --force --write-keys "$RUNNER_TEMP/throwaway.key" > /dev/null
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/throwaway.key")
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+          npm run tauri -- bundle ${TARGET:+--target "$TARGET"} --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
+
+      - name: Name the files as the release does
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bundle="source/target/${TARGET:+$TARGET/}release/bundle"
+          # Copies the one file a pattern matches to `unsigned/$1`.
+          only() {
+            local name=$1
+            shift
+            if [ $# != 1 ] || [ ! -f "$1" ]; then
+              echo "::error::Expected one file, found: $*"
+              exit 1
+            fi
+            cp "$1" "unsigned/$name"
+          }
+          mkdir unsigned
+          if [ "$RUNNER_OS" = Windows ]; then
+            only "$WINDOWS_INSTALLER" "$bundle"/nsis/*-setup.exe
+          else
+            only "$MACOS_UPDATE" "$bundle"/macos/*.app.tar.gz
+            only "$MACOS_INSTALLER" "$bundle"/dmg/*.dmg
+          fi
+
+      - name: Hand the files to the job that signs them
+        # Pinned: what it hands over is signed.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ runner.os }}
+          path: unsigned/*
+          if-no-files-found: error
+          # Longer than the 30 days a run may wait for its approval.
+          retention-days: 35
+          overwrite: true
+
+  # Holds the release key and compiles nothing.
+  sign:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    # The release key's secrets are kept in this environment, limited to v*
+    # tags. The run waits here, with the apps built, for its approval.
+    environment: release
+    permissions:
+      contents: write # adds the files to the draft
+      actions: read # downloads what the build jobs handed over
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # The tagged commit, for its locked Tauri CLI.
+      - name: Fetch the code
+        run: |
+          git init -q source
+          git -C source fetch -q --depth 1 "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          git -C source checkout -q --detach FETCH_HEAD
+
+      # No install scripts: of what this installs, only the Tauri CLI runs, below.
+      - name: Install the Tauri CLI
+        working-directory: source/app
+        run: npm ci --ignore-scripts --engine-strict
+
+      - name: Fetch the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name unsigned-Windows --dir upload
+          gh run download "$GITHUB_RUN_ID" --name unsigned-macOS --dir upload
+          ls -l upload
+
+      # The only step that holds the signing key. The CLI is started by its
+      # own path, so no other package can stand in for it. The signature
+      # names the version (requireSignedVersion).
+      - name: Sign the updates
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          TARGET: ${{ matrix.target }}
-          BUNDLES: ${{ matrix.bundles }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is not set (docs/releasing.md, one-time setup)."
             exit 1
           fi
-          npm run tauri -- bundle ${TARGET:+--target "$TARGET"} --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
+          for update in "$WINDOWS_INSTALLER" "$MACOS_UPDATE"; do
+            node source/app/node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" "upload/$update"
+          done
 
       - name: Add the files to the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          bundle="source/target/${TARGET:+$TARGET/}release/bundle"
-          # Sets `found` to the one file a pattern matches.
-          only() {
-            if [ $# != 1 ] || [ ! -f "$1" ]; then
-              echo "::error::Expected one file, found: $*"
-              exit 1
-            fi
-            found=$1
-          }
-          mkdir upload
-          if [ "$RUNNER_OS" = Windows ]; then
-            only "$bundle"/nsis/*-setup.exe
-            cp "$found" "upload/$WINDOWS_INSTALLER"
-            cp "$found.sig" "upload/$WINDOWS_INSTALLER.sig"
-          else
-            only "$bundle"/macos/*.app.tar.gz
-            cp "$found" "upload/$MACOS_UPDATE"
-            cp "$found.sig" "upload/$MACOS_UPDATE.sig"
-            only "$bundle"/dmg/*.dmg
-            cp "$found" "upload/$MACOS_INSTALLER"
-          fi
-          gh release upload "$TAG" upload/* --clobber
+        run: gh release upload "$TAG" upload/* --clobber
 
   publish:
-    needs: [prepare, build]
+    needs: [prepare, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write # adds latest.json and publishes the release

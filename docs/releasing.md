@@ -52,15 +52,16 @@ finds them can download the installers.
 
    Make the tag with git, not on GitHub's Releases page: the workflow makes
    the release itself.
-3. Approve the run: GitHub mails you that the Release workflow waits for
-   the `release` environment. In the run (Actions > Release), Review
+3. Approve the run: once the installers are built, GitHub mails you that the
+   Release workflow waits for the `release` environment to sign them. In the run (Actions > Release), Review
    deployments > `release` > Approve and deploy. Approve only a run of a
    tag you pushed yourself: the approval is what lets a run use the
    release key.
 4. The Release workflow refuses a tag that does not name the version the
    commit declares, a commit that is not on main or whose checks have not
    passed, and a version that is not higher than every release. It builds
-   the Windows installer and the macOS app into a draft release, then checks
+   the Windows installer and the macOS app, signs them in a separate job
+   into a draft release, then checks
    each update the way the installed apps will: signed by the key whose
    public half is in that commit's `tauri.conf.json`, for the version it
    declares. Only then does it write `latest.json` and publish the release.
@@ -112,14 +113,17 @@ connected. On Windows the installer ends the running server along with the
 app.
 
 A release build merges `app/src-tauri/tauri.release.conf.json` into the
-configuration, which makes the bundler sign the updater files. Every other
-build (`npm run tauri build`, the test installers of `build.yml`) needs no
-key.
+configuration, which makes the bundler write the updater files. A local
+`npm run tauri build` needs no key; the test installers of `build.yml` are
+bundled as in a release, with a key thrown away.
 
-The jobs that hold the release key run no action from another repository,
-only the runner's own tools and the app's locked dependencies, installed
-without their install scripts: whoever could change such an action could
-take the key and sign an update every installed app accepts.
+The release key is only in the job `sign`, on a runner of its own that
+compiles nothing and runs no action: only the runner's own tools and the
+Tauri CLI locked in `app/package-lock.json`. Whoever could run code there
+could take the key and sign an update every installed app accepts. The build
+jobs, which run code from the dependencies, bundle with a key made for that
+run and thrown away, have no secret, and hand their files over as artifacts
+of the run.
 
 ## The voice libraries
 
@@ -175,12 +179,9 @@ signing settings ([Tauri docs: macOS](https://v2.tauri.app/distribute/sign/macos
    ([GitHub docs: Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
 3. **Secrets** of that environment: `TAURI_SIGNING_PRIVATE_KEY` (the content
    of `~/.tauri/buzzdome.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-   Only one step of `release.yml` holds them, "Bundle and sign": the step
-   before it, "Build", compiles the UI and every crate (build scripts and
-   proc macros, which run code from the dependencies) with no secret in
-   its environment, and "Bundle and sign" only bundles and signs the app
-   already built (`tauri bundle`). `build.yml` builds its test installers
-   in the same two steps, so a change to them shows there first.
+   Only one step of `release.yml` holds them, "Sign the updates" in the job
+   `sign`. Keep them in the environment, not in the repository's own
+   secrets, which every workflow could read.
 4. **Who may push tags.** Settings > Rules > Rulesets > New tag ruleset:
    target `v*`, rules "Restrict creations", "Restrict updates" and
    "Restrict deletions", with Repository admin in the bypass list. That
