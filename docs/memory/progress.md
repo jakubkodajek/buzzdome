@@ -608,3 +608,17 @@ Template:
 - Next: a manual Build of this branch before the merge; at the next release
   Jakub approves after the installers are built, not before.
 - Blockers / open questions: none.
+
+## 2026-12-26 - ci-optimization
+- Done: every action on its Node 24 release, pinned by commit; Linux jobs
+  on Ubuntu 24.04 (22.04 runners retire in April 2027); a timeout on every
+  job but release `sign`; a "Run workflow" has its own concurrency group and
+  each commit of main has one; Windows E2E on every push and the nightly
+  soak every night (public repository: standard runners cost no minutes);
+  apt retries; `workflow-lint.yml` (actionlint + shellcheck). Version 1.12.2
+  (the owner asked for a release on 2026-12-26).
+- State: `make check` and the Linux E2E suite (63 tests) passed on Ubuntu
+  24.04; the branch's Build was green, Windows E2E included.
+- Next: a manual Build of main before the tag tries the installers and the
+  signing rehearsal with upload-artifact v7.
+- Blockers / open questions: none.
