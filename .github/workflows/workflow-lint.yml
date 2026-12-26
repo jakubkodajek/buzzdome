@@ -1,9 +1,11 @@
 name: Workflow lint
 
-# Checks the GitHub workflows and actions with actionlint (expressions,
-# job and step keys, the shell in each run step through shellcheck) before
-# a mistake shows up as a failed or skipped release. Runs only when they
-# change.
+# Checks the GitHub workflows with actionlint (expressions, job and step
+# keys, the inputs given to the local actions, the shell in each run step
+# through shellcheck) before a mistake shows up as a failed or skipped
+# release. actionlint does not read the run steps of the composite actions
+# in .github/actions; .github/scripts goes through shellcheck here too.
+# Runs only when .github/ changes.
 on:
   push:
     branches: ["**"]
@@ -40,8 +42,16 @@ jobs:
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
 
-      # The runner's own shellcheck checks the run steps.
+      # The runner's own shellcheck checks the run steps. Without it
+      # actionlint would skip them silently.
       - name: Lint the workflows
         run: |
-          shellcheck --version | head -n 2
+          if ! command -v shellcheck > /dev/null; then
+            echo "::error::shellcheck is not installed on this runner."
+            exit 1
+          fi
+          shellcheck --version
           "$RUNNER_TEMP/actionlint" -color
+
+      - name: Check the scripts
+        run: shellcheck .github/scripts/*.sh

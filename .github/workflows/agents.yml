@@ -1,9 +1,8 @@
 name: Agent config
 
 # Checks the AI agent setup: valid JSON, and hooks that block what they
-# should. Runs only when
-# those files change, as Actions minutes are limited. The app's own checks
-# are build.yml's.
+# should. Runs only when those files change. The app's own checks are
+# build.yml's.
 on:
   push:
     branches: ["**"]

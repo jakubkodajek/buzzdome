@@ -2452,7 +2452,8 @@ section 3).
 2. `installers` (matrix, after `check` and `windows-tests` (not `e2e`, so a flaky E2E run cannot hold back an installer), on "Run workflow"
    only, as they take a while; release installers are `release.yml`'s): Windows NSIS, macOS universal DMG
    (`aarch64` and `x86_64` targets), Linux deb and AppImage on Ubuntu 24.04
-   (22.04 runners are retired in April 2027). Each uploads its files as a
+   (22.04 runners are retired in April 2027), so they need glibc 2.39 or
+   newer. Each uploads its files as a
    run artifact (`buzzdome-windows`, `buzzdome-macos`, `buzzdome-linux`).
 3. `e2e` (`.github/workflows/e2e.yml`: every push on Ubuntu 24.04 with
    `WebKitWebDriver` under `xvfb-run` and on Windows with `msedgedriver` and
