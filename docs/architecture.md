@@ -199,13 +199,11 @@ load skills can read them as plain checklists.
   then open `/preview.html?window=<director|host>&scene=<name>`
   (scenes in `app/src/dev/preview.tsx`).
 - CI: `.github/workflows/build.yml` on every push (check, Windows tests,
-  and E2E through `e2e.yml`: Linux always, Windows only on main and on
-  "Run workflow"; installers only on "Run workflow"), `nightly.yml`
-  (30 000 random shows, 10 000 crash drills, E2E repeated) and
-  `release.yml` (signed release from a `v*` tag, `docs/releasing.md`).
-  A PR that touches `app/e2e` or Windows-only code needs a manual "Run
-  workflow" of Build on its branch before merging, as its own runs skip
-  Windows E2E.
+  and E2E through `e2e.yml` on Linux and Windows; installers only on
+  "Run workflow"), `nightly.yml` (30 000 random shows, 10 000 crash
+  drills, E2E repeated), `release.yml` (signed release from a `v*` tag,
+  `docs/releasing.md`) and `workflow-lint.yml` (actionlint, when
+  `.github/` changes).
 
 ## Boundaries
 

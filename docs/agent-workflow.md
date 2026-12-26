@@ -10,8 +10,8 @@ says how they fit together and why; ADR-0001 records the decision.
 1. **Match the effort to the task.** A multi-agent run uses several times
    the tokens of one session (Anthropic measured about 15x a chat for its
    research system,
-   https://www.anthropic.com/engineering/multi-agent-research-system), and
-   Actions minutes are limited. Small fixes skip the pipeline (below).
+   https://www.anthropic.com/engineering/multi-agent-research-system).
+   Small fixes skip the pipeline (below).
 2. **Separation of duties.** Planning, testing, implementing, reviewing and
    verifying are done by different agents, each in a fresh context. A
    reviewer that has not seen the conversation that wrote the code is not
