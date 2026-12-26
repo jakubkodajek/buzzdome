@@ -3,10 +3,11 @@ name: Nightly
 # Non-stop checking between pushes: every night, 30 000 new
 # random shows with up to 50 buzzers (crates/show-sim), 10 000 crash
 # drills through the real show journal (app/src-tauri/src/crash_drill.rs),
-# and the E2E suite several times over. Each night starts from new seeds; a
-# failure names the seed (SOAK_SEED) that replays it. A scheduled night is
-# skipped when main's head has had a night whose soak passed, since runner
-# minutes are paid. Also "Run workflow" in the Actions tab, which always runs.
+# and the E2E suite several times over. Each night starts from new seeds, so
+# a night on a commit that has had one already still plays new shows; a
+# failure names the seed (SOAK_SEED) that replays it. The repository is
+# public, so GitHub's standard runners cost no minutes. Also "Run workflow"
+# in the Actions tab.
 on:
   schedule:
     - cron: "30 1 * * *"
@@ -20,42 +21,8 @@ env:
   SOAK_FIRST: ${{ github.run_number }}000000
 
 jobs:
-  # Whether main's head still needs a night: none whose soak passed has run
-  # on it yet. Not a time window: GitHub starts a scheduled run hours late,
-  # by a different delay each night, so a merge just after one night's start
-  # could fall outside the next night's window and never get a soak.
-  changed:
-    runs-on: ubuntu-22.04
-    permissions:
-      checks: read # reads main's head's soak runs
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A night's jobs are check runs of the commit it ran on (GITHUB_SHA, main's head when it started).
-          # A question GitHub does not answer runs the night: minutes are cheaper than a missed soak.
-          passed=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs" -f check_name=soak -X GET \
-            --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length') || passed=0
-          # An empty or unexpected answer runs the night too.
-          if ! [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "A night's soak has passed on main's head $GITHUB_SHA already; skipping the night."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
   soak:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The release profile aborts on panic, but tests unwind. The app's
     # integration tests run its binary, so a release test build would mix the
@@ -64,13 +31,13 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_PANIC: unwind
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/linux-deps
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -78,8 +45,10 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@v2
+      # v1: built on Ubuntu 24.04; a cache from 22.04 runners is not restored.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: nightly
 
       # The native voice libraries, checked against their pinned SHA-256 (docs/releasing.md).
@@ -101,8 +70,6 @@ jobs:
         run: cargo test --release -p buzzdome crash_drill
 
   e2e:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
     uses: ./.github/workflows/e2e.yml
     with:
       runs: 5

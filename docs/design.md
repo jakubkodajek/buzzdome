@@ -2446,17 +2446,19 @@ section 3).
 
 `.github/workflows/build.yml`:
 
-1. `check` (Ubuntu 22.04, every push): ESLint, type-check and build the UI,
+1. `check` (Ubuntu 24.04, every push): ESLint, type-check and build the UI,
    `cargo clippy -D warnings`, `cargo test --workspace` from an empty
    bindings folder, then fail if `app/src/bindings` changed.
 2. `installers` (matrix, after `check` and `windows-tests` (not `e2e`, so a flaky E2E run cannot hold back an installer), on "Run workflow"
-   only, because runner minutes are paid and macOS minutes cost the most; release installers are `release.yml`'s): Windows NSIS, macOS universal DMG
-   (`aarch64` and `x86_64` targets), Linux deb and AppImage on Ubuntu 22.04
-   so the AppImage runs on older distributions. Each uploads its files as a
+   only, as they take a while; release installers are `release.yml`'s): Windows NSIS, macOS universal DMG
+   (`aarch64` and `x86_64` targets), Linux deb and AppImage on Ubuntu 24.04
+   (22.04 runners are retired in April 2027), so they need glibc 2.39 or
+   newer. Each uploads its files as a
    run artifact (`buzzdome-windows`, `buzzdome-macos`, `buzzdome-linux`).
-3. `e2e` (`.github/workflows/e2e.yml`: every push on Ubuntu 22.04 with
-   `WebKitWebDriver` under `xvfb-run`; on Windows with `msedgedriver` and
-   WebView2 only on main and "Run workflow", and every night in `nightly.yml`, as Windows minutes cost more): the real app built with `--debug --no-bundle` and driven
+3. `e2e` (`.github/workflows/e2e.yml`: every push on Ubuntu 24.04 with
+   `WebKitWebDriver` under `xvfb-run` and on Windows with `msedgedriver` and
+   WebView2, and every night in `nightly.yml`; the repository is public, so
+   GitHub's standard runners cost no minutes): the real app built with `--debug --no-bundle` and driven
    through `tauri-driver` (`app/e2e`): a whole demo show
    with the on-screen and keyboard buzzers and the projector checked at
    each step, crashes (the app killed) and resumes, every button on every
@@ -2485,14 +2487,12 @@ section 3).
    for WKWebView. When a test fails, each window's screenshot and text go up
    as the `e2e-output` artifact.
 
-A newer push to a branch cancels that branch's running checks. On main a
-running Build is kept, but a merge made while another merge's Build waits
-cancels the waiting one, and `release.yml` refuses to tag that commit until
-it is re-run ("Re-run all jobs" on its cancelled run).
+A newer push to a branch cancels that branch's running checks; a "Run
+workflow" has a group of its own, so a push does not cancel the installers
+it builds. On main each commit has a group of its own and its Build is never
+cancelled, so every commit of main gets the checks `release.yml` asks for.
 
-`.github/workflows/nightly.yml` runs every scheduled night until a night's
-soak has passed on main's head (no time window, as GitHub starts scheduled
-runs hours late), and always on "Run workflow":
+`.github/workflows/nightly.yml` runs every night and on "Run workflow":
 30 000 random shows with up to 50 buzzers (`crates/show-sim`), 10 000 crash
 drills through the real journal (`app/src-tauri/src/crash_drill.rs`), both in
 release and from seeds no earlier night used, and the E2E suite five times on Linux and once on Windows.
@@ -2577,7 +2577,7 @@ them.
 | Trim and Normalize volume windows, video trim window, background video menu and options, slide video (intro pause, Play video, speed, volume, part, holding with the show, blur and mosaic, replay) | headless Chromium against the preview with generated test media (a song and a test-pattern video, not in the repo) | pass |
 | Game rules under random shows: refused commands change nothing, controls match what the game accepts, scores add up, results only after close, places as the game ranks them (shared on a tie, 1, 1, 3), a name on one buzzer from rules version 10, replay from the journal gives the same game; 1 to 50 buzzers, random quizzes of every slide kind | `crates/show-sim` (`cargo test -p show-sim`: 40 shows on every push; 30 000 and a 3000-step evening nightly); 30 000 shows locally | pass |
 | Crash and resume through the real journal, incl. a torn, zeroed or garbage last line, with the random shows' rule checks after every step | `crash_drill.rs` (40 per push, 10 000 nightly) | pass |
-| The real app end to end: show, crash and resume, every Director and editor button, file picker | `app/e2e` on Linux (WebKitGTK) and Windows (WebView2, no file picker), Linux on every push and five times nightly, Windows on main and once nightly | Linux pass; Windows see the PR's checks |
+| The real app end to end: show, crash and resume, every Director and editor button, file picker | `app/e2e` on Linux (WebKitGTK) and Windows (WebView2, no file picker), both on every push, Linux five times and Windows once nightly | Linux pass; Windows see the PR's checks |
 | Media through the asset protocol, autoplay of video and sound | needs the installed app on each OS | **not tested** |
 | Windows and macOS installers | CI | see the PR's checks |
 | Real receiver: detection, raw reports, presses in a show | Enjoy 303S on Windows 11, buzzers 1 and 2, `hardware-test.md` sections 2 to 6 in part (2026-10-25) | pass; macOS, high IDs, two at once in the app, failures (section 7) **not tested** |

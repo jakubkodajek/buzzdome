@@ -5,8 +5,8 @@ name: E2E
 # (WebKitWebDriver, a virtual display) and on Windows (msedgedriver with
 # WebView2, as on the event laptop). macOS has no WebDriver for its web view.
 # Called by build.yml on every push and by nightly.yml, which plays the
-# suite several times over. Windows minutes cost more, so the Windows suite
-# runs only where the caller asks for it.
+# suite several times over. The caller says how many times each system runs
+# it.
 on:
   workflow_call:
     inputs:
@@ -31,10 +31,10 @@ env:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -42,7 +42,7 @@ jobs:
         with:
           extra: ${{ env.E2E_DEPS }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -50,8 +50,10 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@v2
+      # v1: built on Ubuntu 24.04; a cache from 22.04 runners is not restored.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: e2e
 
       # The native voice libraries, checked against their pinned SHA-256 (docs/releasing.md).
@@ -84,7 +86,7 @@ jobs:
           done
 
       # What each window showed when a test failed (app/e2e/setup.ts).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: e2e-output-linux
@@ -97,11 +99,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -109,7 +111,7 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: e2e-windows
 
@@ -188,7 +190,7 @@ jobs:
           gsudo --integrity Medium pwsh -NoProfile -NonInteractive -File $script
           exit $LASTEXITCODE
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: e2e-output-windows

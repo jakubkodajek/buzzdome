@@ -7,7 +7,7 @@
 - [ ] New or changed behaviour has tests that fail on the old code
 - [ ] Rust types changed: the regenerated `app/src/bindings` are committed
 - [ ] Screen change: seen in the preview in Czech and English; layout change: `make layout`
-- [ ] Touches `app/e2e` or Windows-only code: a manual "Run workflow" of Build on this branch
+- [ ] Touches `.github/`: `actionlint` passes
 - [ ] Hardware: steps added to `docs/hardware-test.md` for Jakub
 
 ```

@@ -1,22 +1,24 @@
 name: Build
 
-# Checks every push to a branch. Unsigned test installers for Windows, macOS
-# and Linux are built on demand ("Run workflow" in the Actions tab), not on
-# every merge, as macOS minutes cost the most; download them from the run's
-# "Artifacts" section. Releases, built from v* tags, are release.yml's.
+# Checks every push to a branch, the E2E tests on Linux and Windows included
+# (the repository is public, so GitHub's standard runners cost no minutes).
+# Unsigned test installers for Windows, macOS and Linux are built on demand
+# ("Run workflow" in the Actions tab), not on every merge, as they take a
+# while; download them from the run's "Artifacts" section. Releases, built
+# from v* tags, are release.yml's.
 on:
   push:
     branches: ["**"]
   workflow_dispatch:
 
-# A newer push to a branch cancels the run it replaces. On main a running
-# Build is never cancelled, but GitHub keeps only one waiting run in a group:
-# a merge made while another merge's run waits cancels that waiting run, so
-# that commit gets no Build and release.yml refuses to release it ("Re-run
-# all jobs" on its cancelled run checks it). A group per commit would spend
-# more Actions minutes.
+# A newer push to a branch cancels the run it replaces. A "Run workflow" has
+# a group of its own, so a push to the branch does not cancel the installers
+# it is building, nor the other way round. On main every commit has a group
+# of its own and is never cancelled: GitHub keeps only one waiting run in a
+# group, and a commit of main without a passed Build cannot be released
+# (release.yml).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # The jobs only read the repository; installers go up as run artifacts.
@@ -25,15 +27,16 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/linux-deps
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -43,7 +46,10 @@ jobs:
         with:
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      # v1: built on Ubuntu 24.04; a cache from 22.04 runners is not restored.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
 
       # The native voice libraries, checked against their pinned SHA-256 (docs/releasing.md).
       - uses: ./.github/actions/voice-libs
@@ -87,12 +93,13 @@ jobs:
   # renames files, so the Rust tests also run on Windows, the event laptop's OS.
   windows-tests:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -100,7 +107,7 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: windows-tests
 
@@ -119,13 +126,12 @@ jobs:
       - name: Test the Rust workspace
         run: cargo test --workspace
 
-  # The real app, clicked through as the quizmaster would (app/e2e).
-  # Windows (dearer minutes) on main and "Run workflow", which can also be
-  # started on a branch.
+  # The real app, clicked through as the quizmaster would (app/e2e), on
+  # Linux and on Windows, so a branch shows a Windows failure before its merge.
   e2e:
     uses: ./.github/workflows/e2e.yml
     with:
-      windows-runs: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 1 || 0 }}
+      windows-runs: 1
 
   installers:
     # Not after e2e: a flaky E2E run must not hold back an installer before an event.
@@ -149,23 +155,25 @@ jobs:
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             artifacts: target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: linux
-            # The oldest supported runner keeps the glibc requirement low.
-            os: ubuntu-22.04
+            # Ubuntu 22.04 runners are retired in April 2027. Linux installers
+            # are for trying the app; the event laptop runs Windows.
+            os: ubuntu-24.04
             bundles: deb,appimage
             artifacts: |
               target/release/bundle/deb/*.deb
               target/release/bundle/appimage/*.AppImage
     name: installer (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/linux-deps
         if: matrix.name == 'linux'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -175,8 +183,10 @@ jobs:
         with:
           targets: ${{ matrix.rust-targets }}
 
-      - uses: Swatinem/rust-cache@v2
+      # v1: the Linux installer is built on Ubuntu 24.04 now.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: ${{ matrix.name }}
 
       # The native voice libraries, checked against their pinned SHA-256 (docs/releasing.md).
@@ -208,7 +218,7 @@ jobs:
           export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
           npm run tauri -- bundle ${TARGET:+--target "$TARGET"} --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: buzzdome-${{ matrix.name }}
           path: ${{ matrix.artifacts }}
@@ -221,6 +231,7 @@ jobs:
     needs: installers
     name: signing rehearsal
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read # downloads the installers of this run
@@ -249,8 +260,8 @@ jobs:
 
       - name: Install minisign
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq minisign
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq minisign
 
       - name: Sign the installers and check the signatures
         run: |

@@ -39,7 +39,8 @@ details live in `AGENTS.md`, `docs/architecture.md` and `docs/design.md`.
   (`RULES_VERSION`) stay backward compatible.
 - **Clean room and names:** nothing copied from another product and no
   vendor SDK file enters the repository; no trademarked show names in the UI.
-- **CI budget:** GitHub Actions minutes are limited; be green locally first.
+- **CI:** the repository is public, so GitHub's standard runners cost no
+  minutes; still be green locally first (a CI round takes ~15 min).
 - **Releases:** only Jakub's go-ahead pushes a `v*` tag.
 
 ## Glossary (use these words)

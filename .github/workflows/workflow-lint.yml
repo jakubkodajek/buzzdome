@@ -1,0 +1,57 @@
+name: Workflow lint
+
+# Checks the GitHub workflows with actionlint (expressions, job and step
+# keys, the inputs given to the local actions, the shell in each run step
+# through shellcheck) before a mistake shows up as a failed or skipped
+# release. actionlint does not read the run steps of the composite actions
+# in .github/actions; .github/scripts goes through shellcheck here too.
+# Runs only when .github/ changes.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  # actionlint_1.7.12_linux_amd64.tar.gz in the release's checksums file.
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/$archive"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+
+      # The runner's own shellcheck checks the run steps. Without it
+      # actionlint would skip them silently.
+      - name: Lint the workflows
+        run: |
+          if ! command -v shellcheck > /dev/null; then
+            echo "::error::shellcheck is not installed on this runner."
+            exit 1
+          fi
+          shellcheck --version
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Check the scripts
+        run: shellcheck .github/scripts/*.sh

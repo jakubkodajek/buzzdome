@@ -6,12 +6,9 @@ description: Runs Buzzdome's local checks (Rust tests and lints, UI lint, type-c
 # Verify a Buzzdome change
 
 Run the checks from the repository root. CI (`.github/workflows/build.yml`,
-`e2e.yml`) runs the same ones; GitHub Actions minutes are limited, so a PR
-should be green locally first. A PR's own runs skip the Windows E2E tests
-(they run on main and on "Run workflow"), so a PR that touches `app/e2e`
-or Windows-only code also needs a manual "Run workflow" of Build on its
-branch before merging. Push first: a push cancels that branch's running
-manual Build.
+`e2e.yml`) runs the same ones, the Windows E2E tests included, on every
+push; be green locally first, as a CI round takes about a quarter of an
+hour. After editing `.github/`, run `actionlint` (CI: `workflow-lint.yml`).
 
 ## Setup (once per machine or container)
 

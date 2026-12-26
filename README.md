@@ -202,11 +202,10 @@ The individual commands behind each target are listed in
 
 - [`build.yml`](.github/workflows/build.yml) lints and tests every push,
   runs the Windows tests and builds test installers on demand.
-- [`e2e.yml`](.github/workflows/e2e.yml) runs the end-to-end tests: Linux
-  on every push, Windows on `main`.
+- [`e2e.yml`](.github/workflows/e2e.yml) runs the end-to-end tests on
+  Linux and Windows on every push.
 - [`nightly.yml`](.github/workflows/nightly.yml) runs 30 000 random shows,
-  10 000 crash drills and repeated end-to-end runs every night `main`
-  changed.
+  10 000 crash drills and repeated end-to-end runs every night.
 - [`release.yml`](.github/workflows/release.yml) builds, signs and
   publishes a release when a version tag is pushed
   ([`docs/releasing.md`](docs/releasing.md)).

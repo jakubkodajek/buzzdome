@@ -203,11 +203,10 @@ Jednotlivé příkazy za každým cílem jsou v
 
 - [`build.yml`](.github/workflows/build.yml) při každém pushi spustí lint a
   testy, testy na Windows a na požádání sestaví zkušební instalátory.
-- [`e2e.yml`](.github/workflows/e2e.yml) spouští end-to-end testy: Linux
-  při každém pushi, Windows na `main`.
-- [`nightly.yml`](.github/workflows/nightly.yml) každou noc, kdy se `main`
-  změnil, odehraje 30 000 náhodných show, 10 000 cvičných pádů a opakované
-  end-to-end testy.
+- [`e2e.yml`](.github/workflows/e2e.yml) spouští end-to-end testy na
+  Linuxu i na Windows při každém pushi.
+- [`nightly.yml`](.github/workflows/nightly.yml) každou noc odehraje
+  30 000 náhodných show, 10 000 cvičných pádů a opakované end-to-end testy.
 - [`release.yml`](.github/workflows/release.yml) po pushnutí tagu verze
   sestaví, podepíše a zveřejní vydání
   ([`docs/releasing.md`](docs/releasing.md)).
